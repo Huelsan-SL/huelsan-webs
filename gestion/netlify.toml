@@ -5,7 +5,8 @@
   # La rama «prueba» siempre se publica como vista previa (gratis): prueba--<proyecto>.netlify.app
   # En «main» (la web real) solo se publica si el mensaje del commit contiene la marca de publicar entre corchetes.
   # Con la marca solo se publica la web que haya cambiado desde su última publicación (sin contar este archivo).
-  ignore = "[ \"$BRANCH\" != \"main\" ] && exit 1; git log -1 --pretty=%B | grep -qF '[publicar]' || exit 0; git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ':(exclude)netlify.toml' && exit 0 || exit 1"
+  # Si Netlify no da la referencia de la última publicación (CACHED_COMMIT_REF vacía), se construye: antes se cancelaba en silencio.
+  ignore = "[ \"$BRANCH\" != \"main\" ] && exit 1; git log -1 --pretty=%B | grep -qF '[publicar]' || exit 0; [ -n \"$CACHED_COMMIT_REF\" ] || exit 1; git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ':(exclude)netlify.toml' && exit 0 || exit 1"
 
 [[headers]]
   for = "/*"
