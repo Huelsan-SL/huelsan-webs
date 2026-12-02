@@ -1,6 +1,7 @@
 -- 12 · El aligerado mensual del histórico conserva la ubicación del vehículo
 -- (antes se borraba `ubicacionVehiculo`; ahora se conserva junto con marca, modelo, km, año,
 -- motor, IVA, ubicación, grado mecánico y daños, que ya se mantenían).
+-- Mantiene también la protección de los lotes con precio de venta (remate) conocido (ver 04).
 create or replace function public.aligerar_historico()
  returns jsonb
  language plpgsql
@@ -23,6 +24,7 @@ begin
            'aligerado', to_char(now() at time zone 'UTC', 'YYYY-MM-DD'))
   where l.estado in ('nuevo','descartado') and not l.publico
     and l.subasta_fin is not null and l.subasta_fin < corte3m
+    and case when l.data->>'precioRemate' ~ '^[0-9]+([.][0-9]+)?$' then (l.data->>'precioRemate')::numeric else 0 end = 0
     and not (l.data ? 'aligerado');
   get diagnostics n_alig = row_count;
 
@@ -31,6 +33,7 @@ begin
     delete from public.lotes l
     where l.estado in ('nuevo','descartado') and not l.publico
       and l.subasta_fin is not null and l.subasta_fin < corte1a
+      and case when l.data->>'precioRemate' ~ '^[0-9]+([.][0-9]+)?$' then (l.data->>'precioRemate')::numeric else 0 end = 0
     returning l.id, l.data)
   insert into public.lotes_archivo (id, data)
   select id, data from movidos
