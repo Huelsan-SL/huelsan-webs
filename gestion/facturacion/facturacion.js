@@ -28,7 +28,7 @@ const TXT_GARANTIA="Vehículo de ocasión con garantía legal de 1 año desde la
 const TXT_RGPD="Sus datos se tratan para gestionar la venta y cumplir obligaciones legales (fiscales y de Tráfico). Puede ejercer sus derechos de acceso, rectificación, supresión, oposición, limitación y portabilidad escribiendo a nuestro correo.";
 
 /* ---------- estado ---------- */
-const S={db:null,tab:"facturas",emisor:{},facturas:new Map(),clientes:new Map(),gastos:new Map(),docsCoche:new Map(),proveedores:new Map(),cont:new Map(),lotes:[],
+const S={db:null,tipoIS:25,tab:"facturas",emisor:{},facturas:new Map(),clientes:new Map(),gastos:new Map(),docsCoche:new Map(),proveedores:new Map(),cont:new Map(),lotes:[],
   ed:null,edSucio:false,filtro:{anio:String(new Date().getFullYear()),estado:"",q:""},gfiltro:{anio:String(new Date().getFullYear()),cat:"",q:""},mat:null,res:{anio:String(new Date().getFullYear())}};
 
 /* ---------- NIF / NIE / CIF ---------- */
@@ -74,7 +74,14 @@ function efecto(f){
   return t;
 }
 const emitidas=()=>[...S.facturas.values()].filter(f=>f.estado&&f.estado!=="borrador");
-const cobrado=f=>r2((f.cobros||[]).reduce((s,c)=>s+(+c.importe||0),0));
+// Cobrado = efectivo anotado + lo cobrado por banco (lo mayor entre lo anotado a mano y lo enlazado con movimientos del extracto)
+const cobradoBanco=f=>{const B=window.HuelsanBanco;return B&&B.cubiertoFactura?B.cubiertoFactura(f.id):0};
+// «Marcar como pagada» (sin pago enlazado): se guarda como un cobro con manual:true y vale para la factura y todas sus rectificativas
+const grupoFact=f=>{const raiz=(f.rectifica&&f.rectifica.id)||f.id;return emitidas().filter(x=>x.id===raiz||(x.rectifica&&x.rectifica.id===raiz))};
+const marcaManual=f=>(f.cobros||[]).some(c=>c.manual);
+const marcadaPagada=f=>grupoFact(f).some(marcaManual)||marcaManual(f);
+const cobrado=f=>{const t=(f.totales||{}).total||0;const c=cobradoReal(f);return t>0&&marcadaPagada(f)?Math.max(c,r2(t)):c};
+const cobradoReal=f=>{const cs=f.cobros||[],efe=cs.filter(c=>c.medio==="Efectivo").reduce((s,c)=>s+(+c.importe||0),0),otros=cs.reduce((s,c)=>s+(+c.importe||0),0)-efe;return r2(efe+Math.max(otros,cobradoBanco(f)))};
 function estadoCobro(f){if(f.estado==="borrador")return null;if(f.anulada)return null;const t=(f.totales||{}).total||0;if(t<=0)return null;const c=cobrado(f);
   return c>=t-0.005?["Cobrada","ok"]:c>0?["Cobro parcial","warn"]:["Pendiente de cobro","warn"]}
 function etiquetaEstado(f){
@@ -93,6 +100,16 @@ function lineasDe(g){
   const gen=g.regimen==="General";
   return[{id:"l0",concepto:g.concepto||g.categoria||"",regimen:gen?"General":g.regimen==="REBU"?"REBU":"Exento",base:gen?r2(g.base):r2(g.total),ivaTipo:gen?(+g.ivaTipo||21):0,cuota:gen?r2(g.cuota):0,total:r2(g.total),vehiculo:g.categoria==="Compra del vehículo"}];
 }
+/* Nombre estándar de los archivos de factura: «YYMMDD - Empresa - Nr Factura - Concepto.ext» (sin caracteres que OneDrive/Windows no admiten) */
+const limpiaNombre=t=>String(t||"").replace(/[\\\/:*?"<>|\u0000-\u001f]+/g," ").replace(/\s+/g," ").replace(/[. ]+$/,"").trim();
+function nombreEstandar(g,ext,n){
+  const f=String(g.fecha||"").replace(/-/g,"").slice(2,8)||"000000";
+  const concepto=g.concepto||(g.categoria==="Compra del vehículo"&&g.matricula?"Compra "+g.matricula:g.categoria)||"";
+  const partes=[f,g.proveedor,g.numFactura,concepto].map(limpiaNombre).filter(Boolean);
+  const base=partes.join(" - ").slice(0,150).replace(/[. ]+$/,"");
+  return base+(n>1?" ("+n+")":"")+(ext||".pdf");
+}
+const extDe=nm=>(String(nm||"").match(/\.[a-z0-9]{2,5}$/i)||[".pdf"])[0].toLowerCase();
 const costeLinea=(l,sinF)=>sinF||l.regimen!=="General"?r2(l.total):r2(l.base);
 const gastoCoste=g=>r2(lineasDe(g).reduce((s,l)=>s+costeLinea(l,g.sinFactura),0));
 const gastoCuota=g=>g.sinFactura?0:r2(lineasDe(g).filter(l=>l.regimen==="General").reduce((s,l)=>s+(+l.cuota||0),0));
@@ -108,6 +125,7 @@ const regimenTexto=g=>{if(g.sinFactura)return"Efectivo sin factura";const r=[...
     S.db=await window.claude.use("db");
     const vigilar=(col,mapa,cb)=>S.db.collection(col).onSnapshot(sn=>{mapa.clear();sn.docs.forEach(d=>mapa.set(d.id,{...d.data(),id:d.id}));cb&&cb();pintarSiProcede(col)},e=>console.error(e));
     vigilar("facturas",S.facturas);vigilar("clientes",S.clientes);vigilar("gastos",S.gastos);vigilar("docscoche",S.docsCoche);vigilar("proveedores",S.proveedores);
+    S.db.doc("config/impuestos").onSnapshot(sn=>{const d=sn&&sn.exists&&sn.data&&sn.data();const t=d&&d.tipoIS!=null&&d.tipoIS!==""?Number(d.tipoIS):NaN;S.tipoIS=Number.isFinite(t)&&t>=0&&t<=100?t:25;pintarSiProcede("config")},()=>{});
     S.db.collection("facturacion").onSnapshot(sn=>{S.cont.clear();let em=null;sn.docs.forEach(d=>{if(d.id==="emisor")em=d.data();else S.cont.set(d.id,d.data())});
       if(em)S.emisor=em;else if(!S.emisorCargado)prellenarEmisor();S.emisorCargado=true;pintarSiProcede("facturacion")});
     await cargarLotes();
@@ -136,10 +154,11 @@ async function prellenarEmisor(){
 let pintarT;function pintarSiProcede(col){clearTimeout(pintarT);pintarT=setTimeout(()=>{if(S.tab==="facturas"&&S.ed){if(!S.edSucio&&col==="facturas"&&S.ed.id&&S.facturas.has(S.ed.id)){S.ed=JSON.parse(JSON.stringify(S.facturas.get(S.ed.id)));pintar()}return}pintar()},120)}
 
 /* ---------- pestañas ---------- */
+window.HuelsanRepintar=()=>pintarSiProcede("banco");
 function pintarTabs(){$$("nav.tabs [data-tab]").forEach(b=>b.setAttribute("aria-selected",String(b.dataset.tab===S.tab)))}
 $("nav.tabs").addEventListener("click",e=>{const b=e.target.closest("[data-tab]");if(!b)return;
   if(S.ed&&S.edSucio&&!confirm("Hay cambios sin guardar en la factura. ¿Salir sin guardarlos?"))return;
-  S.tab=b.dataset.tab;S.ed=null;S.edSucio=false;S.mat=null;history.replaceState(null,"","?tab="+S.tab);pintarTabs();pintar()});
+  S.tab=b.dataset.tab;S.ed=null;S.edSucio=false;S.mat=null;if(window.HuelsanVehiculos)HuelsanVehiculos.reset();history.replaceState(null,"","?tab="+S.tab);pintarTabs();pintar()});
 addEventListener("beforeunload",e=>{if(S.ed&&S.edSucio){e.preventDefault();e.returnValue=""}});
 function pintar(){
   const v=$("#vista");
@@ -147,6 +166,7 @@ function pintar(){
   else if(S.tab==="clientes")v.innerHTML=vistaClientes();
   else if(S.tab==="gastos")v.innerHTML=vistaGastos();
   else if(S.tab==="proveedores")v.innerHTML=vistaProveedores();
+  else if(S.tab==="vehiculos")v.innerHTML=window.HuelsanVehiculos?HuelsanVehiculos.vista():"";
   else if(S.tab==="matriculas")v.innerHTML=vistaMatriculas();
   else if(S.tab==="resumen")v.innerHTML=vistaResumen();
   else if(S.tab==="emisor")v.innerHTML=vistaEmisor();
@@ -291,6 +311,7 @@ function vistaEditor(){
       ${bor?`${(f.vehiculo||{}).loteId&&f.tipo!=="rectificativa"?`<label class="row" style="flex-direction:row;color:var(--ink);font-weight:500"><input type="checkbox" data-e="marcarVendido" ${f.marcarVendido!==false?"checked":""} style="width:auto"> Marcar el coche como «Vendido» en la app</label>`:""}
         <p class="muted" style="margin:0">Se le asignará el número ${esc(fCodigo(rect?"R":"F",String(f.fechaExpedicion||hoyISO()).slice(0,4),(+contador(rect?"R":"F",String(f.fechaExpedicion||hoyISO()).slice(0,4)).ultimo||0)+1))} (si nadie emite otra antes). Revisa la vista previa: después no se puede cambiar.</p>`
       :`${(f.cobros||[]).length?`<div class="tw"><table><tbody>${f.cobros.map((x,i)=>`<tr><td>${fecha(x.fecha)}</td><td>${esc(x.medio||"")}</td><td class="num">${eur(x.importe)}</td><td><button class="btn sm" data-quitar-cobro="${i}" aria-label="Quitar cobro">✕</button></td></tr>`).join("")}</tbody></table></div>`:`<p class="muted" style="margin:0">Sin cobros apuntados.</p>`}
+        ${marcadaPagada(f)&&!marcaManual(f)?`<p class="muted" style="margin:6px 0 0">Pagada: ${esc((grupoFact(f).find(marcaManual)||{}).codigo||"otra factura vinculada")} está marcada como pagada y esta factura va con ella.</p>`:""}
         ${!f.anulada?`<button class="btn sm" data-acc="cobro">+ Apuntar cobro</button>`:""}`}
       ${(f.historial||[]).length?`<div class="hist"><b>Historial</b>${f.historial.map(h=>`<span>${new Date(h.fecha).toLocaleString("es-ES",{dateStyle:"short",timeStyle:"short"})} · ${esc(h.accion)}</span>`).join("")}</div>`:""}
       ${(f.rectificadaPor||[]).length?`<div class="hist"><b>Rectificaciones</b>${f.rectificadaPor.map(r=>`<a href="#" data-ir-factura="${esc(r.id)}">${esc(r.codigo)} (${esc(r.tipo)})</a>`).join("")}</div>`:""}
@@ -300,8 +321,10 @@ function vistaEditor(){
     ${bor?`<button class="btn" data-acc="guardar">Guardar borrador</button><button class="btn" data-acc="pdf">Vista previa PDF</button><button class="btn primary" data-acc="emitir">Emitir factura…</button>
       <span style="flex:1"></span>${S.facturas.has(f.id)?`<button class="btn peligro" data-acc="borrar">Borrar borrador</button>`:""}`
     :`<button class="btn primary" data-acc="pdf">Descargar PDF</button>
+      ${!f.anulada&&t.total>0?`<button class="btn" data-acc="pagada" title="Da la factura por pagada aunque no haya un pago enlazado. Vale también para su factura original y sus rectificativas.">${marcadaPagada(f)?"Quitar marca de pagada":"Marcar como pagada"}</button>`:""}
       ${!f.anulada?`<button class="btn" data-acc="entregada">${f.entregada?"Marcar como no entregada":"Marcar como entregada"}</button>`:""}
       ${!f.anulada&&f.estado==="emitida"?`<button class="btn" data-acc="rectificar">Rectificar…</button><button class="btn peligro" data-acc="anular">Anular…</button>`:""}
+      ${!rect&&!f.anulada&&f.vehiculo&&f.vehiculo.matricula?`<button class="btn" data-venta="${esc(normMat(f.vehiculo.matricula))}" title="Factura, contrato, listado, solicitud y mandato y copias para imprimir">Documentos de venta</button><button class="btn" data-gest="${esc(normMat(f.vehiculo.matricula))}" title="Documentación y datos para el cambio de nombre">Cambio de nombre · gestoría</button>`:""}
       <button class="btn" data-acc="duplicar">Duplicar como borrador</button>
       <span style="flex:1"></span>${ultima&&!f.entregada&&!(f.rectificadaPor||[]).length?`<button class="btn peligro" data-acc="deshacer">Deshacer emisión</button>`:""}
       ${S.edSucio?`<button class="btn" data-acc="guardar-notas">Guardar notas</button>`:""}`}
@@ -373,6 +396,7 @@ document.addEventListener("click",async e=>{
     else if(a==="emitir")await emitir();
     else if(a==="entregada"){await guardarCampos({entregada:!S.ed.entregada,entregadaEn:!S.ed.entregada?new Date().toISOString():null},S.ed.entregada?"Marcada como no entregada":"Marcada como entregada")}
     else if(a==="cobro")abrirCobro();
+    else if(a==="pagada")await alternarPagada();
     else if(a==="rectificar")await rectificar("sustitucion");
     else if(a==="anular")await rectificar("anulacion");
     else if(a==="deshacer")await deshacer();
@@ -464,6 +488,23 @@ function abrirCobro(){
     await guardarCampos({cobros:[...(f.cobros||[]),{fecha:fd.get("fecha"),importe:r2(imp),medio:fd.get("medio"),nota:fd.get("nota")||""}]},"Cobro apuntado")};
 }
 
+async function alternarPagada(){
+  const f=S.ed,gr=grupoFact(f),otras=gr.filter(x=>x.id!==f.id);
+  const quien=otras.length?`\n\nSe aplicará también a: ${otras.map(x=>x.codigo).join(", ")}.`:"";
+  if(marcadaPagada(f)){
+    if(!await confirmar("¿Quitar la marca de pagada?",`Se quitará la marca manual de ${gr.filter(marcaManual).map(x=>x.codigo).join(", ")||f.codigo}. Los cobros reales y los pagos enlazados del banco no se tocan.`,"Quitar marca"))return;
+    for(const x of gr.filter(marcaManual)){
+      const cobros=(x.cobros||[]).filter(c=>!c.manual);
+      if(x.id===f.id){await guardarCampos({cobros},null);await S.db.doc("facturas/"+x.id).refrescar().catch(()=>{})}else{await S.db.doc("facturas/"+x.id).update({cobros,actualizadoPor:HUELSAN.email&&HUELSAN.email()});await S.db.doc("facturas/"+x.id).refrescar().catch(()=>{})}
+    }
+    toast("Marca de pagada quitada");return;
+  }
+  if(!await confirmar(`¿Marcar ${f.codigo} como pagada?`,`Se dará por pagada aunque no haya un pago enlazado con el banco.${quien}`,"Marcar como pagada"))return;
+  await guardarCampos({cobros:[...(f.cobros||[]),{fecha:hoyISO(),importe:r2((f.totales||{}).total||0),medio:"Marcada como pagada",nota:"Sin pago enlazado",manual:true}]},null);
+  await S.db.doc("facturas/"+f.id).refrescar().catch(()=>{});pintar();
+  toast("Marcada como pagada"+(otras.length?" (y sus facturas vinculadas)":""),4000);
+}
+
 /* ---------- diálogos ---------- */
 function confirmar(titulo,texto,boton){return new Promise(res=>{
   $("#f-confirm").innerHTML=`<h2>${esc(titulo)}</h2><p style="white-space:pre-line;margin:0">${esc(texto)}</p><div class="row" style="justify-content:flex-end">${boton?`<button class="btn" value="no">Cancelar</button><button class="btn primary" value="si">${esc(boton)}</button>`:`<button class="btn primary" value="no">Entendido</button>`}</div>`;
@@ -483,9 +524,9 @@ function vistaClientes(){
     <span class="row"><button class="btn" data-acc="importar-demandas">Importar desde «Clientes» de la app</button><button class="btn primary" data-acc="cliente-alta">+ Nuevo cliente</button></span></div>
   <label>Buscar<input type="search" data-cq value="${esc(S.cq||"")}" placeholder="Nombre, NIF, correo, teléfono, municipio…"></label>
   ${lista.length?`<div class="tw"><table><thead><tr><th>Cliente</th><th>NIF</th><th>Tipo</th><th>Contacto</th><th>Localidad</th><th class="num">Facturas</th><th></th></tr></thead><tbody>
-    ${lista.map(c=>`<tr><td><b>${esc(nombreCliente(c))}</b>${c.tipo==="empresa"&&c.contacto?`<div class="muted">${esc(c.contacto)}</div>`:""}</td><td>${esc(c.nif||"")}${c.nif&&!validarNIF(c.nif,c.pais)?` <span class="tag bad">revisar</span>`:""}</td>
+    ${lista.map(c=>`<tr><td><b>${esc(nombreCliente(c))}</b>${c.tipo==="empresa"&&(c.repNombre||c.contacto)?`<div class="muted">${esc(c.repNombre?"Administrador: "+[c.repNombre,c.repApellidos].filter(Boolean).join(" "):c.contacto)}</div>`:""}</td><td>${esc(c.nif||"")}${c.nif&&!validarNIF(c.nif,c.pais)?` <span class="tag bad">revisar</span>`:""}</td>
       <td>${c.tipo==="empresa"?"Empresa":"Particular"}</td><td>${esc(c.telefono||"")}<div class="muted">${esc(c.email||"")}</div></td><td>${esc([c.municipio,c.provincia].filter(Boolean).join(", "))}</td><td class="num">${nFact(c.id)}</td>
-      <td class="row" style="flex-wrap:nowrap"><button class="btn sm" data-cli-editar="${esc(c.id)}">Editar</button><button class="btn sm" data-cli-facturar="${esc(c.id)}">Facturar</button></td></tr>`).join("")}</tbody></table></div>`
+      <td><div class="row" style="flex-wrap:nowrap;justify-content:flex-end"><button class="btn sm" data-cli-editar="${esc(c.id)}">Editar</button><button class="btn sm" data-cli-facturar="${esc(c.id)}">Facturar</button></div></td></tr>`).join("")}</tbody></table></div>`
   :`<div class="vacio">${S.clientes.size?"Ningún cliente coincide.":"Aún no hay clientes. Añádelos aquí o al hacer una factura."}</div>`}`;
 }
 function abrirCliente(id,paraFactura){
@@ -494,10 +535,25 @@ function abrirCliente(id,paraFactura){
   const pintarF=()=>{const emp=c.tipo==="empresa";
     f.innerHTML=`<div class="row sp"><h2>${id?"Editar cliente":"Nuevo cliente"}</h2><div class="seg"><label><input type="radio" name="tipo" value="particular" ${!emp?"checked":""}> Particular</label><label><input type="radio" name="tipo" value="empresa" ${emp?"checked":""}> Empresa</label></div></div>
       ${emp?`<div class="g2"><label>Razón social<input name="razonSocial" value="${esc(c.razonSocial||"")}" required></label><label>CIF<input name="nif" value="${esc(c.nif||"")}" required></label></div>
-        <div class="g2"><label>Persona de contacto<input name="contacto" value="${esc(c.contacto||"")}"></label><label>Nombre comercial<input name="nombreComercial" value="${esc(c.nombreComercial||"")}"></label></div>`
-      :`<div class="g3"><label>Nombre<input name="nombre" value="${esc(c.nombre||"")}" required></label><label>Apellidos<input name="apellidos" value="${esc(c.apellidos||"")}" required></label><label>DNI / NIE<input name="nif" value="${esc(c.nif||"")}" required></label></div>`}
+        <div class="g2"><label>Persona de contacto<input name="contacto" value="${esc(c.contacto||"")}"></label><label>Nombre comercial<input name="nombreComercial" value="${esc(c.nombreComercial||"")}"></label></div>
+        <h3 style="margin:8px 0 0">Administrador o representante de la sociedad</h3>
+        <div class="g2"><label>Nombre<input name="repNombre" value="${esc(c.repNombre||"")}"></label><label>Apellidos<input name="repApellidos" value="${esc(c.repApellidos||"")}"></label></div>
+        <div class="g3"><label>DNI / NIE<input name="repDni" value="${esc(c.repDni||"")}"></label><label>Cargo<input name="repCargo" list="cli-cargos" value="${esc(c.repCargo||"Administrador único")}"></label><label>Fecha de nacimiento <small>opcional</small><input name="repFechaNac" type="date" value="${esc(c.repFechaNac||"")}"></label></div>
+        <details${c.escrFecha||c.escrNotario||c.escrProtocolo||c.rmRegistro||c.rmTomo?" open":""}><summary>Escrituras y Registro Mercantil <span class="muted">(para el certificado sustitutivo de poderes que pide la gestoría)</span></summary>
+          <div class="g3"><label>Fecha de la escritura<input name="escrFecha" type="date" value="${esc(c.escrFecha||"")}"></label><label>Colegio Notarial de<input name="escrColegio" value="${esc(c.escrColegio||"")}" placeholder="Murcia, Sevilla…"></label><label>Nº de protocolo<input name="escrProtocolo" value="${esc(c.escrProtocolo||"")}"></label></div>
+          <label>Notario o notaria <small>nombre y apellidos</small><input name="escrNotario" value="${esc(c.escrNotario||"")}"></label>
+          <div class="g4"><label>Registro Mercantil de<input name="rmRegistro" value="${esc(c.rmRegistro||"")}" placeholder="Murcia"></label><label>Tomo<input name="rmTomo" value="${esc(c.rmTomo||"")}"></label><label>Folio<input name="rmFolio" value="${esc(c.rmFolio||"")}"></label><label>Hoja<input name="rmHoja" value="${esc(c.rmHoja||"")}"></label></div>
+          <div class="g3"><label>Fecha de inscripción<input name="rmFecha" type="date" value="${esc(c.rmFecha||"")}"></label></div></details>
+        <datalist id="cli-cargos"><option value="Administrador único"><option value="Administrador solidario"><option value="Administrador mancomunado"><option value="Apoderado"><option value="Consejero delegado"></datalist>`
+      :`<div class="g3"><label>Nombre<input name="nombre" value="${esc(c.nombre||"")}" required></label><label>Apellidos<input name="apellidos" value="${esc(c.apellidos||"")}" required></label><label>DNI / NIE<input name="nif" value="${esc(c.nif||"")}" required></label></div>
+        <div class="g3"><label>Fecha de nacimiento <small>para Tráfico</small><input name="fechaNac" type="date" value="${esc(c.fechaNac||"")}"></label></div>`}
       <label>Dirección<input name="direccion" value="${esc(c.direccion||"")}" placeholder="Calle, número, piso"></label>
       <div class="g4"><label>C. P.<input name="cp" value="${esc(c.cp||"")}" inputmode="numeric"></label><label>Municipio<input name="municipio" value="${esc(c.municipio||"")}"></label><label>Provincia<input name="provincia" value="${esc(c.provincia||"")}"></label><label>País<input name="pais" value="${esc(c.pais||"España")}"></label></div>
+      <details${c.tipoVia||c.calle||c.numero||c.bloque||c.portal||c.escalera||c.planta||c.puerta?" open":""}><summary>Dirección desglosada para Tráfico <span class="muted">(opcional: si no se rellena, se saca de la dirección de arriba)</span></summary>
+        <div class="g3"><label>Tipo de vía<input name="tipoVia" list="cli-vias" value="${esc(c.tipoVia||"")}" placeholder="Calle, Avenida…"></label><label>Nombre de la vía<input name="calle" value="${esc(c.calle||"")}"></label><label>Número<input name="numero" value="${esc(c.numero||"")}"></label></div>
+        <div class="g4"><label>Bloque<input name="bloque" value="${esc(c.bloque||"")}"></label><label>Portal<input name="portal" value="${esc(c.portal||"")}"></label><label>Escalera<input name="escalera" value="${esc(c.escalera||"")}"></label><label>Planta<input name="planta" value="${esc(c.planta||"")}"></label></div>
+        <div class="g4"><label>Puerta<input name="puerta" value="${esc(c.puerta||"")}"></label></div>
+        <datalist id="cli-vias"><option value="Calle"><option value="Avenida"><option value="Plaza"><option value="Paseo"><option value="Camino"><option value="Carretera"><option value="Urbanización"><option value="Travesía"><option value="Ronda"><option value="Polígono"></datalist></details>
       <div class="g3"><label>Teléfono<input name="telefono" type="tel" value="${esc(c.telefono||"")}"></label><label>Correo<input name="email" type="email" value="${esc(c.email||"")}"></label><label>IBAN <small>opcional</small><input name="iban" value="${esc(c.iban||"")}"></label></div>
       <label>Notas<textarea name="notas" rows="2">${esc(c.notas||"")}</textarea></label>
       <p class="muted" id="cli-aviso" style="margin:0"></p>
@@ -511,6 +567,7 @@ function abrirCliente(id,paraFactura){
     if(d.returnValue!=="ok")return;
     const v=Object.fromEntries(new FormData(f));const datos={...c,...v,nif:nifLimpio(v.nif),actualizado:new Date().toISOString()};delete datos.id;
     if(!validarNIF(datos.nif,datos.pais)&&!confirm("El NIF/NIE/CIF no parece válido. ¿Guardar de todas formas?"))return abrirCliente(id,paraFactura);
+    if(datos.tipo==="empresa"&&datos.repDni){datos.repDni=nifLimpio(datos.repDni);if(!validarNIF(datos.repDni,"España")&&!confirm("El DNI/NIE del administrador no parece válido. ¿Guardar de todas formas?"))return abrirCliente(id,paraFactura)}
     const nuevoId=id||nid();if(!id)datos.creado=new Date().toISOString();
     await S.db.doc("clientes/"+nuevoId).set(datos);toast("Cliente guardado");
     if(paraFactura&&S.ed&&S.ed.estado==="borrador"){S.ed.clienteId=nuevoId;S.ed.cliente=snapCliente({...datos,id:nuevoId});S.edSucio=true;pintar()}
@@ -544,7 +601,7 @@ function vistaGastos(){
     <label style="flex:1 1 240px">Buscar<input type="search" data-gf="q" value="${esc(F.q)}" placeholder="Proveedor, concepto, nº factura, matrícula…"></label></div>
   <div class="kpis"><div class="kpi"><b>${eur(tot)}</b><span>total pagado (${lista.length})</span></div><div class="kpi"><b>${eur(coste)}</b><span>coste para los márgenes (sin IVA deducible)</span></div><div class="kpi"><b>${eur(iva)}</b><span>IVA soportado deducible</span></div></div>
   ${lista.length?`<div class="tw"><table><thead><tr><th>Fecha</th><th>Proveedor</th><th>Concepto</th><th>Coche</th><th>Régimen</th><th class="num">Base con IVA</th><th class="num">IVA</th><th class="num">Total</th><th>Factura</th></tr></thead><tbody>
-    ${lista.map(g=>`<tr data-gasto="${esc(g.id)}" style="cursor:pointer"><td>${fecha(g.fecha)}</td><td>${esc(g.proveedor||"—")}<div class="muted">${esc(g.numFactura?"Fra. "+g.numFactura:"")}</div></td>
+    ${lista.map(g=>`<tr data-gasto="${esc(g.id)}" style="cursor:pointer"><td>${fecha(g.fecha)}</td><td>${esc(g.proveedor||"—")}<div class="muted">${esc(g.numFactura?(+g.total<0?"Abono ":"Fra. ")+g.numFactura:"")}</div></td>
       <td>${esc(g.categoria||"")}<div class="muted">${esc(g.concepto||"")}</div></td><td>${g.matricula?`<span class="mat">${esc(g.matricula)}</span>`:"—"}</td><td>${esc(regimenTexto(g))}</td>
       <td class="num">${gastoBase(g)?eur(gastoBase(g)):"—"}</td><td class="num">${gastoCuota(g)?eur(gastoCuota(g)):"—"}</td><td class="num">${eur(g.total)}</td>
       <td>${g.sinFactura?`<span class="tag">Efectivo sin factura</span>`:(g.archivos||[]).length?`<span class="tag acc">${g.archivos.length} ${g.archivos.length===1?"archivo":"archivos"}</span>`:`<span class="tag bad">Falta factura</span>`}</td></tr>`).join("")}</tbody></table></div>`
@@ -556,22 +613,28 @@ function numES2(v){let s=String(v??"").trim().replace(/[\s€]/g,"");if(!s)retur
   if(s.includes(",")&&s.includes("."))s=s.lastIndexOf(",")>s.lastIndexOf(".")?s.replace(/\./g,"").replace(",","."):s.replace(/,/g,"");
   else if(s.includes(","))s=s.replace(",",".");
   return +s||0}
-function lineaNueva(compra,reg){return{id:nid(),concepto:"",regimen:reg||"General",base:"",ivaTipo:21,cuota:"",total:"",vehiculo:!!compra}}
+function lineaNueva(compra,reg){return{id:nid(),concepto:"",regimen:reg||"General",cantidad:1,precio:"",dto:"",base:"",ivaTipo:21,cuota:"",total:"",vehiculo:!!compra}}
+/* Rellena cantidad / precio unitario / descuento de líneas antiguas o leídas de la factura (precio = importe sin IVA ÷ cantidad) */
+function completaLinea(l){
+  if(l.cantidad==null||l.cantidad==="")l.cantidad=1;
+  if(l.dto==null)l.dto="";
+  if(l.precio==null||l.precio===""){const n=l.regimen==="General"?numES2(l.base):numES2(l.total),den=(numES2(l.cantidad)||1)*(1-numES2(l.dto)/100);l.precio=n&&den?Math.round(n/den*1e4)/1e4:""}
+  return l}
 function abrirGasto(id,pre={}){
   const g=id?JSON.parse(JSON.stringify(S.gastos.get(id))):{fecha:hoyISO(),categoria:"Transporte y portes",archivos:[],pagado:true,formaPago:"Transferencia",...pre};
   if(!Array.isArray(g.lineas)||!g.lineas.length)g.lineas=id?lineasDe(g).map(l=>({...l})):(pre.lineas||[lineaNueva(g.categoria==="Compra del vehículo")]);
-  g.lineas.forEach(l=>{l.id=l.id||nid()});
+  g.lineas.forEach(l=>{l.id=l.id||nid();completaLinea(l)});
   const nuevos=[];const borrados=[];let lectura=null,leyendo=false;
   const f=$("#f-gasto");
   const provs=()=>[...S.proveedores.values()].sort((a,b)=>String(a.nombre).localeCompare(String(b.nombre),"es"));
   const totales=()=>{let base=0,cuota=0,total=0,sinIva=0;for(const l of g.lineas){const t=numES2(l.total);total+=t;if(l.regimen==="General"){base+=numES2(l.base);cuota+=numES2(l.cuota)}else sinIva+=t}return{base:r2(base),cuota:r2(cuota),total:r2(total),sinIva:r2(sinIva)}};
-  const pintarTot=()=>{const t=totales(),n=f.querySelector("#g-tot");if(n)n.innerHTML=`<div><span>Base con IVA</span><span>${eur(t.base)}</span></div><div><span>Cuota IVA</span><span>${eur(t.cuota)}</span></div>${t.sinIva?`<div><span>Sin IVA / REBU</span><span>${eur(t.sinIva)}</span></div>`:""}<div class="t"><span>TOTAL</span><span>${eur(t.total)}</span></div>`};
+  const pintarTot=()=>{const t=totales(),n=f.querySelector("#g-tot");if(n)n.innerHTML=`<div><span>Base con IVA</span><span>${eur(t.base)}</span></div><div><span>Cuota IVA</span><span>${eur(t.cuota)}</span></div>${t.sinIva?`<div><span>Sin IVA / REBU</span><span>${eur(t.sinIva)}</span></div>`:""}<div class="t"><span>TOTAL</span><span>${eur(t.total)}</span></div>${t.total<0?`<div class="muted" style="grid-column:1/-1">Nota de crédito / devolución: resta del coste del coche y del IVA soportado.</div>`:""}`};
   const pintarF=()=>{
     const compra=g.categoria==="Compra del vehículo";
     const archivos=[...(g.archivos||[]),...nuevos.map(n=>({nombre:n.name,nuevo:true,size:n.size}))];
     f.innerHTML=`<h2>${id?"Editar":"Nueva"} compra o gasto</h2>
       <div class="card" style="background:var(--bg)"><div class="row sp"><b>Factura (PDF o foto)</b><label class="btn sm primary" style="display:inline-flex">${leyendo?"Leyendo la factura…":archivos.length?"Subir otro archivo":"Subir la factura y leerla"}<input type="file" id="g-files" accept="application/pdf,image/*" multiple hidden></label></div>
-        <div class="files">${archivos.map((a,i)=>`<div><span>${esc(a.nombre)} <span class="muted">${a.size?Math.round(a.size/1024)+" KB":""}${a.nuevo?" · se subirá al guardar":""}</span></span><span class="row">${a.ruta?`<button type="button" class="btn sm" data-g-ver="${esc(a.ruta)}" data-nombre="${esc(a.nombre)}">Ver</button><button type="button" class="btn sm" data-g-leerruta="${esc(a.ruta)}" data-nombre="${esc(a.nombre)}">Leer</button>`:""}${!a.ruta&&a.nuevo?`<button type="button" class="btn sm" data-g-leer="${i-(g.archivos||[]).length}">Leer otra vez</button>`:""}<button type="button" class="btn sm" data-g-quitar="${i}">Quitar</button></span></div>`).join("")||`<span class="muted">${g.sinFactura?"Pago en efectivo sin factura.":"⚠ Falta la factura. Puedes guardar el gasto y subirla después: quedará marcado como pendiente."}</span>`}</div>
+        <div class="files">${archivos.map((a,i)=>`<div><span>${esc(a.nombre)} <span class="muted">${a.size?Math.round(a.size/1024)+" KB":""}${a.nuevo?" · se subirá al guardar":""}</span></span><span class="row">${a.ruta?`<button type="button" class="btn sm" data-g-ver="${esc(a.ruta)}" data-nombre="${esc(a.nombre)}">Ver</button><button type="button" class="btn sm" data-g-leerruta="${esc(a.ruta)}" data-nombre="${esc(a.nombre)}">Leer</button>`:""}${!a.ruta&&a.nuevo?`<button type="button" class="btn sm" data-g-leer="${i-(g.archivos||[]).length}">Leer otra vez</button>`:""}<button type="button" class="btn sm" data-g-desc="${i}" title="Descargar con el nombre actual (para guardarlo donde quieras)">Descargar</button><button type="button" class="btn sm" data-g-ren="${i}" title="Cambiar el nombre del archivo">Renombrar</button><button type="button" class="btn sm" data-g-std="${i}" title="${esc(nombreEstandar(g,extDe(a.nombre),1))}">Nombre estándar</button><button type="button" class="btn sm" data-g-quitar="${i}">Quitar</button></span></div>`).join("")||`<span class="muted">${g.sinFactura?"Pago en efectivo sin factura.":"⚠ Falta la factura. Puedes guardar el gasto y subirla después: quedará marcado como pendiente."}</span>`}</div>
         ${lectura?`<div class="aviso ${lectura.ok?"ok":""}">${lectura.msg}</div>`:""}
         <label class="row" style="flex-direction:row;color:var(--ink);font-weight:500"><input type="checkbox" id="g-sinf" ${g.sinFactura?"checked":""} style="width:auto"> Pago en efectivo sin factura <small class="muted">— no entra en los libros de IVA; sí en el balance del coche (por el total)</small></label></div>
       <div class="g3"><label>Proveedor guardado<select id="g-prov"><option value="">— Elegir —</option>${provs().map(p=>`<option value="${esc(p.id)}" ${g.proveedorId===p.id?"selected":""}>${esc(p.nombre)}${p.nif?" · "+esc(p.nif):""}</option>`).join("")}</select></label>
@@ -581,13 +644,17 @@ function abrirGasto(id,pre={}){
         <label>Fecha de la factura<input type="date" data-g="fecha" value="${esc(g.fecha||"")}"></label>
         <label>Categoría<select data-g="categoria">${CATS_GASTO.map(c=>`<option ${c===g.categoria?"selected":""}>${c}</option>`).join("")}</select></label>
         <label>Forma de pago<select data-g="formaPago">${FORMAS_PAGO_GASTO.map(c=>`<option ${c===(g.formaPago||"Transferencia")?"selected":""}>${c}</option>`).join("")}</select></label></div>
-      <div class="g3"><label>Coche<select data-g="loteId"><option value="">— Sin coche / gasto general —</option>${S.lotes.filter(l=>["comprado","stock","vendido"].includes(l.estado)||l.id===g.loteId).map(l=>`<option value="${esc(l.id)}" ${l.id===g.loteId?"selected":""}>${esc(l.matricula||"sin matrícula")} · ${esc([l.marca,l.modelo].filter(Boolean).join(" "))}</option>`).join("")}</select></label>
+      <div class="g4"><label>Coche<select data-g="loteId"><option value="">— Sin coche / gasto general —</option>${S.lotes.filter(l=>["comprado","stock","vendido"].includes(l.estado)||l.id===g.loteId).map(l=>`<option value="${esc(l.id)}" ${l.id===g.loteId?"selected":""}>${esc(l.matricula||"sin matrícula")} · ${esc([l.marca,l.modelo].filter(Boolean).join(" "))}</option>`).join("")}</select></label>
         <label>Matrícula <small>si el coche no está en la app</small><input data-g="matricula" value="${esc(g.matricula||"")}" style="text-transform:uppercase"></label>
+        <label>Factura original <small>(si es una nota de crédito)</small><input data-g="rectificaNum" value="${esc(g.rectificaNum||"")}" placeholder="Nº de la factura que se devuelve"></label>
         <label>Concepto general<input data-g="concepto" value="${esc(g.concepto||"")}" placeholder="Ej.: adjudicación BCA, transporte…"></label></div>
       <div class="card"><div class="row sp"><b>Líneas de la factura</b><span class="row"><button type="button" class="btn sm" data-g-linea="General">+ Con IVA</button><button type="button" class="btn sm" data-g-linea="Exento">+ Sin IVA</button><button type="button" class="btn sm" data-g-linea="REBU">+ REBU</button></span></div>
-        <div class="tw"><table class="lineas" style="min-width:720px"><thead><tr><th>Concepto</th><th style="width:150px">Tipo</th><th class="num" style="width:105px">Base</th><th class="num" style="width:62px">IVA %</th><th class="num" style="width:95px">Cuota</th><th class="num" style="width:105px">Total</th>${compra?`<th style="width:70px" title="Marca la línea del precio del coche">Coche</th>`:""}<th></th></tr></thead><tbody>
+        <div class="tw"><table class="lineas" style="min-width:900px"><thead><tr><th>Concepto</th><th style="width:140px">Tipo</th><th class="num" style="width:58px">Cant.</th><th class="num" style="width:90px" title="Precio unitario sin IVA">Precio ud.</th><th class="num" style="width:62px" title="Descuento de la línea">Dto. %</th><th class="num" style="width:100px">Base</th><th class="num" style="width:62px">IVA %</th><th class="num" style="width:95px">Cuota</th><th class="num" style="width:105px">Total</th>${compra?`<th style="width:70px" title="Marca la línea del precio del coche">Coche</th>`:""}<th></th></tr></thead><tbody>
         ${g.lineas.map((l,i)=>{const gen=l.regimen==="General";return`<tr><td><input data-gl="${i}:concepto" value="${esc(l.concepto||"")}" placeholder="${compra&&l.vehiculo?"Precio del vehículo":"Concepto"}"></td>
           <td><select data-gl="${i}:regimen">${REG_LINEA.map(([k,v])=>`<option value="${k}" ${k===l.regimen?"selected":""}>${v}</option>`).join("")}</select></td>
+          <td><input data-gl="${i}:cantidad" class="num" inputmode="decimal" value="${esc(l.cantidad)}"></td>
+          <td><input data-gl="${i}:precio" class="num" inputmode="decimal" value="${esc(l.precio)}"></td>
+          <td><input data-gl="${i}:dto" class="num" inputmode="decimal" value="${esc(l.dto)}" placeholder="0"></td>
           <td><input data-gl="${i}:base" class="num" inputmode="decimal" value="${esc(gen?l.base:"")}" ${gen?"":"disabled"}></td>
           <td><input data-gl="${i}:ivaTipo" class="num" inputmode="decimal" value="${esc(gen?l.ivaTipo:"")}" ${gen?"":"disabled"}></td>
           <td><input data-gl="${i}:cuota" class="num" inputmode="decimal" value="${esc(gen?l.cuota:"")}" ${gen?"":"disabled"}></td>
@@ -601,11 +668,20 @@ function abrirGasto(id,pre={}){
     pintarTot();
   };
   const calcLinea=(i,campo)=>{const l=g.lineas[i];const row=f.querySelectorAll(".lineas tbody tr")[i];const set=(k,v)=>{l[k]=v;const n=row&&row.querySelector(`[data-gl="${i}:${k}"]`);if(n)n.value=v};
-    if(l.regimen!=="General"){l.base=l.total;l.cuota=0;return}
+    const gen=l.regimen==="General";
+    const den=(l.cantidad===""||l.cantidad==null?1:numES2(l.cantidad))*(1-numES2(l.dto)/100);
+    const syncPrecio=()=>{const n=gen?numES2(l.base):numES2(l.total);if(den)set("precio",n?Math.round(n/den*1e4)/1e4:"")};
+    if(campo==="cantidad"||campo==="precio"||campo==="dto"){ // importe = cantidad × precio × (1 − dto %)
+      if(l.precio===""||l.precio==null)return;
+      const n=r2(numES2(l.precio)*den);
+      if(gen){const c=r2(n*numES2(l.ivaTipo)/100);set("base",n);set("cuota",c);set("total",r2(n+c))}else{set("total",n);l.base=n;l.cuota=0}
+      return}
+    if(!gen){l.base=l.total;l.cuota=0;syncPrecio();return}
     const b=numES2(l.base),p=numES2(l.ivaTipo),t=numES2(l.total);
     if(campo==="base"||campo==="ivaTipo"){if(l.base==="")return;const c=r2(b*p/100);set("cuota",c);set("total",r2(b+c))}
     else if(campo==="total"){if(l.total==="")return;const bb=r2(t/(1+p/100));set("base",bb);set("cuota",r2(t-bb))}
-    else if(campo==="cuota"){set("total",r2(b+numES2(l.cuota)))}};
+    else if(campo==="cuota"){set("total",r2(b+numES2(l.cuota)))}
+    syncPrecio()};
   f.oninput=e=>{const t=e.target;
     if(t.dataset.g){g[t.dataset.g]=t.value;return}
     if(t.dataset.gl){const[i,k]=t.dataset.gl.split(":");if(k==="vehiculo"){g.lineas[+i].vehiculo=t.checked;return}if(k==="regimen")return;g.lineas[+i][k]=t.value;calcLinea(+i,k);pintarTot()}};
@@ -619,9 +695,18 @@ function abrirGasto(id,pre={}){
       if(p.regimen&&!id&&g.lineas.length===1&&!numES2(g.lineas[0].total))g.lineas[0].regimen=p.regimen}pintarF();return}
     if(t.dataset.g==="categoria"){g.categoria=t.value;if(g.categoria==="Compra del vehículo"&&!g.lineas.some(l=>l.vehiculo)){const mx=g.lineas.reduce((a,l)=>numES2(l.total)>numES2(a.total)?l:a,g.lineas[0]);if(mx)mx.vehiculo=true}pintarF();return}
     if(t.dataset.g==="loteId"){g.loteId=t.value;const l=S.lotes.find(x=>x.id===t.value);if(l)g.matricula=normMat(l.matricula);pintarF();return}
-    if(t.dataset.gl&&t.dataset.gl.endsWith(":regimen")){const i=+t.dataset.gl.split(":")[0],l=g.lineas[i];l.regimen=t.value;if(l.regimen==="General"){l.ivaTipo=l.ivaTipo||21;l.base="";calcLinea(i,"total")}else{l.base=l.total;l.cuota=0;l.ivaTipo=0}pintarF()}};
+    if(t.dataset.gl&&t.dataset.gl.endsWith(":regimen")){const i=+t.dataset.gl.split(":")[0],l=g.lineas[i];l.regimen=t.value;if(l.regimen==="General"){l.ivaTipo=l.ivaTipo||21;l.base="";calcLinea(i,"total")}else{l.base=l.total;l.cuota=0;l.ivaTipo=0;calcLinea(i,"total")}pintarF()}};
   f.onclick=async e=>{const t=e.target;
     const ver=t.closest("[data-g-ver]");if(ver){e.preventDefault();verArchivo(ver.dataset.gVer,ver.dataset.nombre);return}
+    const ds=t.closest("[data-g-desc]");if(ds){e.preventDefault();const i=+ds.dataset.gDesc,n=(g.archivos||[]).length;
+      try{const a=i<n?g.archivos[i]:null;const b=a?await HUELSAN.bajar("documentos",a.ruta):nuevos[i-n];descargarBlob(b,a?a.nombre:nuevos[i-n].name)}catch(err){toast(err.message,6000)}return}
+    const rn=t.closest("[data-g-ren],[data-g-std]");if(rn){e.preventDefault();
+      const est=rn.dataset.gStd!=null,i=+(est?rn.dataset.gStd:rn.dataset.gRen),n=(g.archivos||[]).length,a=i<n?g.archivos[i]:null,fi=i>=n?nuevos[i-n]:null,actual=a?a.nombre:fi.name;
+      let nuevo=est?nombreEstandar(g,extDe(actual),i+1>1?i+1:1):window.prompt("Nuevo nombre del archivo:",actual);
+      if(est&&(g.archivos||[]).length+nuevos.length===1)nuevo=nombreEstandar(g,extDe(actual),1);
+      if(!nuevo||nuevo===actual)return;nuevo=limpiaNombre(nuevo.replace(/\.[a-z0-9]{2,5}$/i,""))+extDe(nuevo.match(/\.[a-z0-9]{2,5}$/i)?nuevo:actual);
+      if(a)a.nombre=nuevo;else nuevos[i-n]=new File([fi],nuevo,{type:fi.type});
+      toast("Archivo renombrado: "+nuevo+(a?" (se guarda al pulsar Guardar)":""),4500);pintarF();return}
     const q=t.closest("[data-g-quitar]");if(q){e.preventDefault();const i=+q.dataset.gQuitar,n=(g.archivos||[]).length;if(i<n)borrados.push(...g.archivos.splice(i,1));else nuevos.splice(i-n,1);pintarF();return}
     const lr=t.closest("[data-g-leerruta]");if(lr){e.preventDefault();try{const b=await HUELSAN.bajar("documentos",lr.dataset.gLeerruta);const nm=lr.dataset.nombre||"factura.pdf";leer(new File([b],nm,{type:b.type||(/\.pdf$/i.test(nm)?"application/pdf":"image/jpeg")}),true)}catch(err){toast(err.message,6000)}return}
     const rl=t.closest("[data-g-leer]");if(rl){e.preventDefault();const fi=nuevos[+rl.dataset.gLeer];if(fi)leer(fi,true);return}
@@ -639,7 +724,7 @@ function abrirGasto(id,pre={}){
       if(r.fecha){g.fecha=r.fecha;cambios.push("fecha")}
       if(r.compraVehiculo&&!id)g.categoria="Compra del vehículo";
       if(r.matricula&&!g.loteId){const l=S.lotes.find(x=>normMat(x.matricula)===r.matricula);if(l){g.loteId=l.id;g.matricula=r.matricula;cambios.push("coche "+r.matricula)}else{g.matricula=r.matricula;cambios.push("matrícula")}}
-      if(r.lineas&&r.lineas.length){g.lineas=r.lineas.map(l=>({...lineaNueva(false),...l,id:nid(),vehiculo:g.categoria==="Compra del vehículo"&&!!l.vehiculo}));
+      if(r.lineas&&r.lineas.length){g.lineas=r.lineas.map(l=>completaLinea({...lineaNueva(false),...l,id:nid(),vehiculo:g.categoria==="Compra del vehículo"&&!!l.vehiculo}));
         if(g.categoria==="Compra del vehículo"&&!g.lineas.some(l=>l.vehiculo)){const mx=g.lineas.reduce((a,l)=>numES2(l.total)>numES2(a.total)?l:a,g.lineas[0]);mx.vehiculo=true}cambios.push(g.lineas.length+(g.lineas.length===1?" línea":" líneas"))}
       const cuadra=r.total&&Math.abs(totales().total-r.total)<0.05;
       lectura={ok:cambios.length>0,msg:cambios.length?`Leído de la factura: ${esc(cambios.join(", "))}.${r.total?` Total de la factura: <b>${eur(r.total)}</b>${cuadra?" (cuadra con las líneas)":" — <b>no cuadra con las líneas: revísalas</b>"}.`:""} Revisa todo antes de guardar.`:"No he podido leer datos de este archivo: rellénalos a mano."};
@@ -651,7 +736,7 @@ function abrirGasto(id,pre={}){
   const validar=()=>{
     if(!String(g.proveedor||"").trim())return"Falta el proveedor";
     if(!g.fecha)return"Falta la fecha de la factura";
-    if(!(totales().total>0))return"Falta el importe en las líneas";
+    if(!totales().total)return"Falta el importe en las líneas (en una nota de crédito o devolución, escríbelo en negativo)";
     return"";
   };
   const d=$("#dlg-gasto");d.returnValue="";d.showModal();
@@ -664,13 +749,13 @@ function abrirGasto(id,pre={}){
       const compra=g.categoria==="Compra del vehículo";
       const ls=g.lineas.map(l=>{const reg=l.regimen;let base=numES2(l.base),iva=reg==="General"?numES2(l.ivaTipo):0,tot=numES2(l.total),cu=numES2(l.cuota);
         if(reg==="General"){if(!base&&tot)base=r2(tot/(1+iva/100));if(!cu&&base)cu=r2(base*iva/100);if(!tot)tot=r2(base+cu)}else{base=tot;cu=0}
-        return{id:l.id||nid(),concepto:String(l.concepto||"").trim(),regimen:reg,base:r2(base),ivaTipo:iva,cuota:r2(cu),total:r2(tot),vehiculo:compra&&!!l.vehiculo}}).filter(l=>l.total);
+        return{id:l.id||nid(),concepto:String(l.concepto||"").trim(),regimen:reg,cantidad:numES2(l.cantidad)||1,precio:Math.round(numES2(l.precio)*1e4)/1e4,dto:numES2(l.dto),base:r2(base),ivaTipo:iva,cuota:r2(cu),total:r2(tot),vehiculo:compra&&!!l.vehiculo}}).filter(l=>l.total);
       if(compra&&!ls.some(l=>l.vehiculo)){const mx=ls.reduce((a,l)=>l.total>a.total?l:a,ls[0]);mx.vehiculo=true}
       const regs=[...new Set(ls.map(l=>l.regimen))];
       const dato={fecha:g.fecha,categoria:g.categoria,proveedor:String(g.proveedor||"").trim(),proveedorId:g.proveedorId||"",nifProveedor:nifLimpio(g.nifProveedor),numFactura:String(g.numFactura||"").trim(),concepto:String(g.concepto||"").trim(),
         loteId:g.loteId||"",matricula:normMat(g.matricula),pagado:g.pagado!==false,formaPago:g.formaPago||"Transferencia",sinFactura:!!g.sinFactura,lineas:ls,
         total:r2(ls.reduce((s,l)=>s+l.total,0)),base:r2(ls.filter(l=>l.regimen==="General").reduce((s,l)=>s+l.base,0)),cuota:r2(ls.filter(l=>l.regimen==="General").reduce((s,l)=>s+l.cuota,0)),
-        regimen:g.sinFactura?"SinFactura":regs.length===1?(regs[0]==="Exento"?"Exento":regs[0]):"Mixto",ivaTipo:(ls.find(l=>l.regimen==="General")||{}).ivaTipo||0,
+        abono:r2(ls.reduce((s,l)=>s+l.total,0))<0,rectificaNum:String(g.rectificaNum||"").trim(),regimen:g.sinFactura?"SinFactura":regs.length===1?(regs[0]==="Exento"?"Exento":regs[0]):"Mixto",ivaTipo:(ls.find(l=>l.regimen==="General")||{}).ivaTipo||0,
         archivos:[...(g.archivos||[])],actualizado:new Date().toISOString()};
       if(g.detalleOrigen)dato.detalleOrigen=g.detalleOrigen;
       if(!dato.matricula&&dato.loteId){const l=S.lotes.find(x=>x.id===dato.loteId);if(l)dato.matricula=normMat(l.matricula)}
@@ -785,6 +870,7 @@ async function importarProveedores(){
   toast(n?`${n} ${n===1?"proveedor creado":"proveedores creados"}`:"No había proveedores nuevos");
 }
 
+function descargarBlob(b,nombre){const u=URL.createObjectURL(b),a=document.createElement("a");a.href=u;a.download=nombre;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000)}
 async function verArchivo(ruta,nombre){
   try{toast("Abriendo…");const b=await HUELSAN.bajar("documentos",ruta);const u=URL.createObjectURL(b);const w=open(u,"_blank");
     if(!w){const a=document.createElement("a");a.href=u;a.download=nombre||ruta;a.click()}setTimeout(()=>URL.revokeObjectURL(u),60000)}catch(e){toast(e.message,6000)}}
@@ -794,7 +880,7 @@ async function verArchivo(ruta,nombre){
    registro en docscoche/<id>. Las pólizas de seguro subidas a una factura de «Seguro» salen aquí solas,
    y una póliza subida aquí se puede adjuntar (copia) a la factura de seguro del coche.
    ====================================================================== */
-const DOC_TIPOS=["Póliza de seguro","Permiso de circulación","Ficha técnica","ITV","Contrato de compra","Informe o peritaje","Garantía","Mandato / transferencia","Otros"];
+const DOC_TIPOS=["Póliza de seguro","Permiso de circulación","Ficha técnica","ITV","Contrato de compra","Informe o peritaje","Garantía","Mandato / transferencia","Solicitud y mandato","Certificado sustitutivo de escrituras y poderes","DNI / NIE del comprador","CIF del comprador","Representación de persona jurídica","DNI del administrador","Otros"];
 const esPoliza=t=>t==="Póliza de seguro";
 const cocheDe=k=>porMatricula().find(y=>y.matricula===k);
 const gastosSeguro=x=>x.docs.filter(g=>g.categoria==="Seguro"&&!g.sinFactura).sort((a,b)=>String(b.fecha||"").localeCompare(String(a.fecha||"")));
@@ -876,31 +962,38 @@ function porMatricula(){
   for(const f of emitidas()){const k=normMat(f.vehiculo&&f.vehiculo.matricula);if(!k)continue;const x=get(k);if(!x.titulo)x.titulo=[f.vehiculo.marca,f.vehiculo.modelo].filter(Boolean).join(" ");
     const e=efecto(f);x.ventaRebu+=e.rebu;x.ventaBase+=e.base;x.ventaCuota+=e.cuota;x.ventas+=e.rebu+e.base;x.facturas.push(f)}
   for(const x of m.values()){x.coste=r2(x.compra+x.gastos);x.margen=r2(x.ventas-x.coste);
-    const mr=r2(x.ventaRebu-x.compraRebu);x.ivaRebu=x.ventaRebu>0&&mr>0?r2(mr*21/121):0;x.margenNeto=r2(x.margen-x.ivaRebu)}
+    const mr=r2(x.ventaRebu-x.compraRebu);x.ivaRebu=x.ventaRebu>0&&mr>0?r2(mr*21/121):0;x.margenNeto=r2(x.margen-x.ivaRebu);x.isEst=x.ventas&&x.margenNeto>0?r2(x.margenNeto*(S.tipoIS||0)/100):0;x.netoIS=r2(x.margenNeto-x.isEst)}
   return[...m.values()];
 }
+const isTotal=lista=>{const b=r2(lista.filter(x=>x.ventas).reduce((a,x)=>a+x.margenNeto,0));return b>0?r2(b*(S.tipoIS||0)/100):0};
+$("#vista").addEventListener("change",async e=>{const t=e.target;if(t.dataset&&t.dataset.tipois!=null){
+  const v=+String(t.value).replace(",",".");if(!(v>=0&&v<=100)){toast("El tipo de IS debe estar entre 0 y 100");pintar();return}
+  S.tipoIS=v;pintar();try{await S.db.doc("config/impuestos").set({tipoIS:v,actualizadoPor:HUELSAN.email&&HUELSAN.email()});toast("Tipo de IS guardado: "+v+" %")}catch(err){toast("No se ha podido guardar: "+err.message,6000)}}});
 function vistaMatriculas(){
   const lista=porMatricula();const q=normMat(S.mq||""),qt=String(S.mq||"").toLowerCase();
   if(S.mat){const x=lista.find(y=>y.matricula===S.mat);if(x)return detalleMatricula(x);S.mat=null}
   const fil=lista.filter(x=>!q||x.matricula.includes(q)||x.titulo.toLowerCase().includes(qt)).sort((a,b)=>(b.facturas.length?1:0)-(a.facturas.length?1:0)||b.coste-a.coste);
   const T=k=>r2(fil.reduce((s,x)=>s+x[k],0));
-  return`<div><h1>Contabilidad por matrícula</h1><p class="muted" style="margin:4px 0 0">Cada coche con su compra, sus gastos y su venta. Los gastos con IVA deducible cuentan por su base (el IVA se recupera); los de REBU, sin IVA o en efectivo sin factura, por el total. El margen neto descuenta el IVA del REBU (21/121 del margen de las ventas en REBU). Son cifras orientativas: la liquidación la confirma la gestoría.</p></div>
-  <label>Buscar<input type="search" data-mq value="${esc(S.mq||"")}" placeholder="Matrícula, marca o modelo"></label>
-  <div class="kpis"><div class="kpi"><b>${eur(T("coste"))}</b><span>compras + gastos</span></div><div class="kpi"><b>${eur(T("ventas"))}</b><span>ventas (sin IVA general)</span></div><div class="kpi"><b>${eur(T("margen"))}</b><span>margen bruto</span></div><div class="kpi"><b>${eur(T("margenNeto"))}</b><span>margen tras IVA del REBU</span></div></div>
-  ${fil.length?`<div class="tw"><table><thead><tr><th>Matrícula</th><th>Vehículo</th><th>Estado</th><th class="num">Compra</th><th class="num">Gastos</th><th class="num">Venta</th><th class="num">Margen</th><th class="num">IVA REBU</th><th class="num">Margen neto</th><th>Documentos</th></tr></thead><tbody>
+  return`<div><h1>Contabilidad por matrícula</h1><p class="muted" style="margin:4px 0 0">Cada coche con su compra, sus gastos y su venta. Los gastos con IVA deducible cuentan por su base (el IVA se recupera); los de REBU, sin IVA o en efectivo sin factura, por el total. El margen neto descuenta el IVA del REBU (21/121 del margen de las ventas en REBU). El IS estimado es el margen neto × el tipo indicado (no se aplica a coches con pérdida; el total se calcula sobre el resultado conjunto de los coches vendidos). Son cifras orientativas: la liquidación la confirma la gestoría.</p></div>
+  <div class="row" style="gap:12px;align-items:flex-end"><label style="flex:1">Buscar<input type="search" data-mq value="${esc(S.mq||"")}" placeholder="Matrícula, marca o modelo"></label>
+  <label style="width:150px">Tipo de IS estimado (%)<input type="number" min="0" max="100" step="0.5" data-tipois value="${esc(S.tipoIS)}"></label></div>
+  <div class="kpis"><div class="kpi"><b>${eur(T("coste"))}</b><span>compras + gastos</span></div><div class="kpi"><b>${eur(T("ventas"))}</b><span>ventas (sin IVA general)</span></div><div class="kpi"><b>${eur(T("margen"))}</b><span>margen bruto</span></div><div class="kpi"><b>${eur(T("margenNeto"))}</b><span>margen tras IVA del REBU</span></div>
+    <div class="kpi"><b>${eur(isTotal(fil))}</b><span>IS estimado (${S.tipoIS} %, coches vendidos)</span></div></div>
+  ${fil.length?`<div class="tw"><table><thead><tr><th>Matrícula</th><th>Vehículo</th><th>Estado</th><th class="num">Compra</th><th class="num">Gastos</th><th class="num">Venta</th><th class="num">Margen</th><th class="num">IVA REBU</th><th class="num">Margen neto</th><th class="num">IS est.</th><th class="num">Neto tras IS</th><th>Documentos</th></tr></thead><tbody>
     ${fil.map(x=>`<tr data-mat="${esc(x.matricula)}" style="cursor:pointer"><td>${x.matricula.startsWith("lote:")?"—":`<span class="mat">${esc(x.matricula)}</span>`}</td><td>${esc(x.titulo)}</td>
       <td>${x.lote?esc(({comprado:"Comprado",stock:"Stock",vendido:"Vendido"})[x.lote.estado]||x.lote.estado):x.facturas.length?"Vendido":"—"}</td>
       <td class="num">${eur(x.compra)}</td><td class="num">${eur(x.gastos)}</td><td class="num">${x.ventas?eur(x.ventas):"—"}</td>
-      <td class="num" style="color:${x.ventas?(x.margen>=0?"var(--ok)":"var(--bad)"):"inherit"}">${x.ventas?eur(x.margen):"—"}</td><td class="num">${x.ivaRebu?eur(x.ivaRebu):"—"}</td><td class="num"><b>${x.ventas?eur(x.margenNeto):"—"}</b></td>
+      <td class="num" style="color:${x.ventas?(x.margen>=0?"var(--ok)":"var(--bad)"):"inherit"}">${x.ventas?eur(x.margen):"—"}</td><td class="num">${x.ivaRebu?eur(x.ivaRebu):"—"}</td><td class="num"><b>${x.ventas?eur(x.margenNeto):"—"}</b></td><td class="num">${x.ventas?eur(x.isEst):"—"}</td><td class="num"><b>${x.ventas?eur(x.netoIS):"—"}</b></td>
       <td>${x.facturas.length?`<span class="tag ok">${x.facturas.length} venta</span> `:""}${x.docs.length?`<span class="tag acc">${x.docs.length} gasto${x.docs.length>1?"s":""}</span>`:""}${docsTotales(x)?` <span class="tag">${docsTotales(x)} doc${docsTotales(x)>1?"s":""}</span>`:""}${!x.docs.some(g=>g.categoria==="Compra del vehículo")&&x.compra?` <span class="tag warn">sin factura de compra</span>`:""}${x.appSinFactura.length?` <span class="tag bad">${x.appSinFactura.length} sin factura</span>`:""}</td></tr>`).join("")}
   </tbody></table></div>`:`<div class="vacio">Aún no hay coches comprados, gastos ni ventas.</div>`}`;
 }
 function detalleMatricula(x){
   const l=x.lote;
   return`<div class="row sp"><div class="row"><button class="btn sm" data-acc="mat-volver">← Todas</button><h1>${x.matricula.startsWith("lote:")?"Sin matrícula":`<span class="mat" style="font-size:18px">${esc(x.matricula)}</span>`} ${esc(x.titulo)}</h1></div>
-    <span class="row"><button class="btn" data-acc="mat-gasto">+ Subir factura de compra o gasto</button>${l&&l.estado!=="vendido"&&!x.facturas.length?`<button class="btn primary" data-acc="mat-facturar">Crear factura de venta</button>`:""}</span></div>
+    <span class="row"><button class="btn" data-veh-ir="${esc(x.matricula)}" title="Todos los documentos de este coche">Expediente del vehículo</button><button class="btn" data-acc="mat-gasto">+ Subir factura de compra o gasto</button>${l&&l.estado!=="vendido"&&!x.facturas.length?`<button class="btn primary" data-acc="mat-facturar">Crear factura de venta</button>`:""}${l&&(l.estado==="vendido"||x.facturas.length)?`<button class="btn" data-venta="${esc(x.matricula)}" title="Factura, contrato, listado, solicitud y mandato y copias para imprimir">Documentos de venta</button><button class="btn ${x.facturas.length?"primary":""}" data-gest="${esc(x.matricula)}" title="Documentación y datos para el cambio de nombre">Cambio de nombre · gestoría</button>`:""}</span></div>
   <div class="kpis"><div class="kpi"><b>${eur(x.compra)}</b><span>compra</span></div><div class="kpi"><b>${eur(x.gastos)}</b><span>gastos (sin IVA deducible)</span></div><div class="kpi"><b>${eur(x.iva)}</b><span>IVA soportado (se recupera)</span></div><div class="kpi"><b>${x.ventas?eur(x.ventas):"—"}</b><span>venta (sin IVA general)</span></div>
-    <div class="kpi"><b>${x.ventas?eur(x.margen):"—"}</b><span>margen bruto</span></div><div class="kpi"><b>${x.ivaRebu?eur(x.ivaRebu):"—"}</b><span>IVA del REBU</span></div><div class="kpi"><b>${x.ventas?eur(x.margenNeto):"—"}</b><span>margen neto</span></div></div>
+    <div class="kpi"><b>${x.ventas?eur(x.margen):"—"}</b><span>margen bruto</span></div><div class="kpi"><b>${x.ivaRebu?eur(x.ivaRebu):"—"}</b><span>IVA del REBU</span></div><div class="kpi"><b>${x.ventas?eur(x.margenNeto):"—"}</b><span>margen neto</span></div>
+    <div class="kpi"><b>${x.ventas?eur(x.isEst):"—"}</b><span>IS estimado (${S.tipoIS} %)</span></div><div class="kpi"><b>${x.ventas?eur(x.netoIS):"—"}</b><span>neto tras IS</span></div></div>
   ${l?`<p class="muted" style="margin:0">${esc([l.vin?"Bastidor "+l.vin:"",l.anio,l.km?miles(String(Math.round(l.km)))+" km":"",l.combustible,l.iva?"Compra en "+l.iva:""].filter(Boolean).join(" · "))}</p>`:""}
   ${x.appSinFactura.length?`<div class="card" style="border-color:var(--bad)"><h3 style="color:var(--bad)">Gastos anotados en la ficha sin factura (${eur(x.gastosApp)})</h3>
     <p class="muted" style="margin:0">Cada gasto necesita su factura. Súbela (se leen el IVA y la base) o márcalo como pago en efectivo sin factura.</p>
@@ -1004,6 +1097,7 @@ function vistaEmisor(){
     <label>Pie de factura (protección de datos)<textarea name="textoPie" rows="3">${esc(e.textoPie||TXT_RGPD)}</textarea></label>
     <div class="row"><button class="btn primary" data-acc="guardar-emisor">Guardar datos fiscales</button><span class="muted">${e.actualizado?"Última actualización: "+new Date(e.actualizado).toLocaleString("es-ES",{dateStyle:"short",timeStyle:"short"}):""}</span></div>
   </form>
+  <div class="card"><h3>Solicitud y mandato</h3><p style="margin:0">Modelo en blanco, el mismo para todas las ventas, que se rellena solo con los datos de cada una.</p><div class="row"><button class="btn primary" data-mandato-cfg>Modelo y campos…</button></div></div>
   <div class="card"><h3>Numeración</h3><p style="margin:0">Serie ordinaria <b>AAAA-0001</b> y rectificativas <b>RAAAA-0001</b>. Empiezan en 0001 cada 1 de enero. El número lo pone la base de datos al emitir, nunca a mano.</p>
     <div class="row">${[...S.cont.entries()].filter(([k])=>k.startsWith("contador/")).map(([k,v])=>`<span class="tag acc">${esc(k.replace("contador/","Serie "))}: última ${esc(fCodigo(k.includes("/R")?"R":"F",k.slice(-4),v.ultimo||0))} (${fecha(v.ultimaFecha)})</span>`).join(" ")||`<span class="muted">Aún no se ha emitido ninguna factura.</span>`}</div></div>`;
 }
@@ -1159,7 +1253,7 @@ async function zipRecibidas(anio,tq){
   const gs=[...S.gastos.values()].filter(g=>!g.sinFactura&&enPeriodo(g.fecha,anio,tq)&&(g.archivos||[]).length);if(!gs.length)throw new Error("No hay facturas recibidas con archivo en ese periodo");
   await cargarJSZip();const z=new JSZip();let i=0;
   for(const g of gs)for(const a of g.archivos){toast(`Descargando ${++i}…`,20000);const b=await HUELSAN.bajar("documentos",a.ruta);
-    const ext=(a.nombre.match(/\.[a-z0-9]+$/i)||[".pdf"])[0];z.file(`${g.fecha}_${(g.proveedor||"proveedor").replace(/[^\wÀ-ÿ]+/g,"-").slice(0,40)}_${(g.numFactura||g.id).replace(/[^\w-]+/g,"-")}${g.archivos.length>1?"_"+i:""}${ext}`,b)}
+    const ext=(a.nombre.match(/\.[a-z0-9]+$/i)||[".pdf"])[0];z.file(nombreEstandar(g,ext,g.archivos.indexOf(a)+1),b)}
   const el=document.createElement("a");el.href=URL.createObjectURL(await z.generateAsync({type:"blob"}));el.download=`facturas-recibidas-${sufijo(anio,tq)}.zip`;el.click();setTimeout(()=>URL.revokeObjectURL(el.href),4000);toast("ZIP descargado");
 }
 async function zipPDF(anio,tq){

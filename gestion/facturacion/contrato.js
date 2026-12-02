@@ -18,12 +18,13 @@ const PLANTILLA_DEF=[
   {id:"d1",texto:"DNI o NIE del comprador (por las dos caras), en vigor",cuando:"siempre"},
   {id:"d2",texto:"Teléfono y correo electrónico de contacto",cuando:"siempre"},
   {id:"d3",texto:"Justificante de la transferencia de la señal y del pago final",cuando:"siempre"},
-  {id:"d4",texto:"Mandato a gestoría firmado para el cambio de titularidad en la DGT",cuando:"siempre"},
+  {id:"d4",texto:"Orden de mandato a la gestoría firmada por el comprador (se le entrega ya rellena, para el cambio de titularidad en la DGT)",cuando:"siempre"},
   {id:"d5",texto:"Póliza de seguro del vehículo a nombre del comprador (antes de llevárselo)",cuando:"siempre"},
   {id:"d6",texto:"Si es extranjero: NIE y certificado de empadronamiento",cuando:"particular"},
   {id:"d7",texto:"Tarjeta de identificación fiscal (CIF) de la empresa",cuando:"empresa"},
-  {id:"d8",texto:"Escrituras de constitución o poderes de la persona que firma",cuando:"empresa"},
-  {id:"d9",texto:"DNI del administrador o apoderado que firma",cuando:"empresa"},
+  {id:"d8",texto:"Escrituras de la sociedad donde aparezcan los datos registrales (Registro Mercantil)",cuando:"empresa"},
+  {id:"d9",texto:"DNI del administrador de la sociedad",cuando:"empresa"},
+  {id:"d17",texto:"Certificado sustitutivo de escrituras y poderes firmado por el administrador (se le entrega ya relleno)",cuando:"empresa"},
   {id:"d10",texto:"Dos últimas nóminas (o, si es autónomo, la última declaración de la renta y el último modelo 130 o 303)",cuando:"financiacion"},
   {id:"d11",texto:"Recibo o certificado bancario con el IBAN donde se cargarán las cuotas",cuando:"financiacion"},
   {id:"d12",texto:"Informe de vida laboral (si lo pide la financiera)",cuando:"financiacion"},
@@ -49,7 +50,7 @@ const get=(o,r)=>r.split(".").reduce((x,k)=>x==null?x:x[k],o);
 /* ---------- carga ---------- */
 (async function esperar(){
   if(!S.db){setTimeout(esperar,150);return}
-  S.db.collection("contratos").onSnapshot(sn=>{CT.lista.clear();sn.docs.forEach(d=>CT.lista.set(d.id,{...d.data(),id:d.id}));if(S.tab==="contratos"&&!CT.ed)pintar()},e=>console.error(e));
+  S.db.collection("contratos").onSnapshot(sn=>{CT.lista.clear();sn.docs.forEach(d=>CT.lista.set(d.id,{...d.data(),id:d.id}));if((S.tab==="contratos"&&!CT.ed)||S.tab==="vehiculos")pintar()},e=>console.error(e));
   S.db.doc("contratoscfg/representantes").onSnapshot(sn=>{const d=sn&&sn.exists&&sn.data&&sn.data();CT.reps=d&&d.francisco?d:JSON.parse(JSON.stringify(REPS_DEF));if(S.tab==="contratos"&&!CT.ed)pintar()},()=>{CT.reps=JSON.parse(JSON.stringify(REPS_DEF))});
   S.db.doc("contratoscfg/plantillaDocs").onSnapshot(sn=>{const d=sn&&sn.exists&&sn.data&&sn.data();CT.plantilla=d&&Array.isArray(d.items)?d.items:null;if(S.tab==="contratos"&&!CT.ed)pintar()},()=>{});
   {const abrirLote=function abrirLote(){const id=new URLSearchParams(location.search).get("contratoLote");if(!id)return;const l=S.lotes.find(x=>x.id===id);if(!l){if(!abrirLote.n||abrirLote.n<40){abrirLote.n=(abrirLote.n||0)+1;setTimeout(abrirLote,250)}return}abrirDesdeLote(l)};setTimeout(abrirLote,0)}
@@ -99,7 +100,8 @@ function desdeFactura(f,c){
   const cl=f.cliente||{};const emp=cl.tipo==="empresa"||/^[ABCDEFGHJNPQRSUVW]/.test(nifLimpio(cl.nif));
   if(cl.nombre){
     c.comprador.tipo=emp?"empresa":"particular";
-    if(emp)Object.assign(c.comprador,{razonSocial:cl.nombre,cif:cl.nif||"",domicilioEmpresa:[cl.direccion,[cl.cp,cl.municipio].filter(Boolean).join(" "),cl.provincia].filter(Boolean).join(", ")});
+    if(emp){const g=S.clientes.get(f.clienteId)||{};Object.assign(c.comprador,{razonSocial:cl.nombre,cif:cl.nif||"",domicilioEmpresa:[cl.direccion,[cl.cp,cl.municipio].filter(Boolean).join(" "),cl.provincia].filter(Boolean).join(", ")},
+      Object.fromEntries(Object.entries({nombre:g.repNombre,apellidos:g.repApellidos,dni:g.repDni,cargo:g.repCargo}).filter(([,x])=>x)))}
     else{const g=S.clientes.get(f.clienteId);
       Object.assign(c.comprador,{nombre:g&&g.nombre?g.nombre:cl.nombre,apellidos:g&&g.nombre?(g.apellidos||""):"",dni:cl.nif||"",domicilio:cl.direccion||"",cp:cl.cp||"",municipio:cl.municipio||"",provincia:cl.provincia||""})}
     Object.assign(c.comprador,{telefono:cl.telefono||c.comprador.telefono,email:cl.email||c.comprador.email});
@@ -152,9 +154,11 @@ function vistaLista(){
     ${ls.map(c=>`<tr data-ct-abrir="${esc(c.id)}" style="cursor:pointer"><td>${esc(c.numero||"—")}</td><td>${fecha(c.fecha)}</td><td>${esc(nombreComprador(c)||"—")}</td>
       <td>${esc([c.vehiculo.marca,c.vehiculo.modelo].filter(Boolean).join(" ")||"—")} ${c.vehiculo.matricula?`<span class="mat">${esc(c.vehiculo.matricula)}</span>`:""}</td><td>${esc(c.ubicacion||"—")}</td><td>${esc(c.facturaCodigo||(c.facturaId?"Borrador":"—"))}</td><td>${((c.firmado||{}).archivos||[]).length?`<span class="tag ok">Firmado</span>`:`<span class="tag">Pendiente</span>`}</td></tr>`).join("")}</tbody></table></div>`
     :`<div class="vacio">Aún no hay contratos. Crea uno en blanco o desde una factura (también con el botón «Contrato de compraventa» dentro de cada factura).</div>`}
+  ${window.HuelsanReserva&&HuelsanReserva.seccion?HuelsanReserva.seccion():""}
   <div class="card"><h3>Representantes de Huelsan (firman por la empresa)</h3>
     ${["francisco","gustavo"].map(k=>`<div class="g3"><label>Nombre y apellidos<input data-rep="${k}.nombre" value="${esc((r[k]||{}).nombre||"")}"></label><label>DNI / NIE<input data-rep="${k}.dni" value="${esc((r[k]||{}).dni||"")}"></label><label>Cargo <small>administrador, apoderado…</small><input data-rep="${k}.cargo" value="${esc((r[k]||{}).cargo||"")}"></label></div>
-      <div class="row sp"><span class="muted">Copia del DNI de ${esc(((r[k]||{}).nombre||k).split(" ")[0])} (anverso y reverso):</span><label class="btn sm" style="display:inline-flex;color:var(--ink)">Subir foto o PDF<input type="file" data-ct-file="rep:${k}" accept="image/*,application/pdf" multiple hidden></label></div>${listaArch((r[k]||{}).dniArchivos,"rep:"+k)}`).join("")}
+      <div class="row sp"><span class="muted">Copia del DNI de ${esc(((r[k]||{}).nombre||k).split(" ")[0])} (anverso y reverso):</span><label class="btn sm" style="display:inline-flex;color:var(--ink)">Subir foto o PDF<input type="file" data-ct-file="rep:${k}" accept="image/*,application/pdf" multiple hidden></label></div>${listaArch((r[k]||{}).dniArchivos,"rep:"+k)}
+      <div class="row sp"><span class="muted">Firma de ${esc(((r[k]||{}).nombre||k).split(" ")[0])} <small>(foto con fondo blanco; se pone en los contratos y solicitudes)</small>: ${(r[k]||{}).firma?`<b>${esc(r[k].firma.nombre||"firma")}</b>`:"sin subir"}</span><span class="row"><label class="btn sm" style="display:inline-flex;color:var(--ink)">${(r[k]||{}).firma?"Cambiar":"Subir"} firma<input type="file" data-ct-file="firma:${k}" accept="image/png,image/jpeg" hidden></label>${(r[k]||{}).firma?`<button class="btn sm" data-ver-archivo="${esc(r[k].firma.ruta)}" data-nombre="${esc(r[k].firma.nombre||"firma")}">Ver</button><button class="btn sm peligro" data-ct="quitar-firma:${k}">Quitar</button>`:""}</span></div>`).join("")}
     <div class="row"><button class="btn" data-ct="guardar-reps">Guardar representantes</button><span class="muted">Se copian en cada contrato al elegir quién firma. La copia del DNI sale en una página aparte del contrato.</span></div></div>
   <details class="card"><summary><b>Plantilla de documentos a pedir para la venta</b> <span class="muted">(${plantilla().length} documentos)</span></summary>
     <p class="muted" style="margin:0">Cada contrato muestra la lista que toca según el comprador (particular o empresa), si hay financiación o si entrega un coche, con casillas para marcar lo recibido y un mensaje listo para enviar.</p>
@@ -279,6 +283,7 @@ document.addEventListener("click",async e=>{
     else if(a==="volver"){if(CT.paginas.length&&!confirm("Hay páginas escaneadas sin guardar. ¿Salir y descartarlas?"))return;if(CT.sucio&&!confirm("Hay cambios sin guardar. ¿Salir sin guardarlos?"))return;CT.ed=null;CT.sucio=false;repintar()}
     else if(a==="guardar"){await guardarC();toast("Contrato guardado")}
     else if(a==="guardar-firmado")await guardarFirmado();
+    else if(a&&a.startsWith("quitar-firma:"))await quitarFirma(a.split(":")[1]);
     else if(a==="descartar-escaneo"){if(confirm("¿Descartar las páginas escaneadas sin guardar?")){limpiarPaginas();repintar()}}
     else if(a==="pdf"){if(CT.sucio)await guardarC();await descargarContrato(CT.ed)}
     else if(a==="letra"){CT.ed.precio.letra=enLetra(+CT.ed.precio.total);CT.sucio=true;repintar()}
@@ -313,7 +318,23 @@ async function subirArchivos(files){const res=[];for(const f of files){toast("Su
   for(const b of await imagenesDe(f)){const r=await HUELSAN.subir("documentos",b);res.push({ruta:r.id,nombre:f.name.replace(/\.[^.]+$/,"")+".jpg",tipo:"image/jpeg",size:b.size,subido:new Date().toISOString()})}}return res}
 function repsDelFormulario(){const r=JSON.parse(JSON.stringify(CT.reps&&CT.reps.francisco?CT.reps:REPS_DEF));$$("[data-rep]").forEach(i=>setRuta(r,i.dataset.rep,i.value.trim()));return r}
 async function guardarReps(r){await S.db.doc("contratoscfg/representantes").set(r);CT.reps=r}
+async function subirFirma(k,file){
+  if(file.size>5e6){toast("La imagen de la firma pesa demasiado (máx. 5 MB)");return}
+  toast("Subiendo la firma…",15000);const u=await HUELSAN.subir("documentos",file);const r=repsDelFormulario();r[k]=r[k]||{};const ant=r[k].firma;
+  r[k].firma={ruta:u.id,nombre:file.name,tipo:file.type,size:file.size,subido:new Date().toISOString()};await guardarReps(r);if(ant)await HUELSAN.borrarArchivo("documentos",ant.ruta).catch(()=>{});FIRMAS.clear();repintar();toast("Firma guardada")}
+async function quitarFirma(k){
+  if(!confirm("¿Quitar la firma? Se borra del almacén."))return;const r=repsDelFormulario();const f=(r[k]||{}).firma;if(f)await HUELSAN.borrarArchivo("documentos",f.ruta).catch(()=>{});if(r[k])delete r[k].firma;await guardarReps(r);FIRMAS.clear();repintar()}
+/* La firma se usa con el fondo transparente (el blanco de la foto se quita) para que no tape el texto del documento */
+const FIRMAS=new Map();
+async function firmaRep(id){
+  const f=((CT.reps||{})[id]||{}).firma;if(!f)return null;if(FIRMAS.has(f.ruta))return FIRMAS.get(f.ruta);
+  try{const b=await HUELSAN.bajar("documentos",f.ruta),im=await createImageBitmap(b),ec=Math.min(1,900/im.width),w=Math.round(im.width*ec),h=Math.round(im.height*ec);
+    const cv=document.createElement("canvas");cv.width=w;cv.height=h;const x=cv.getContext("2d");x.drawImage(im,0,0,w,h);const d=x.getImageData(0,0,w,h),p=d.data;
+    for(let i=0;i<p.length;i+=4){const lum=.299*p[i]+.587*p[i+1]+.114*p[i+2];const a=lum>=235?0:lum<=150?255:Math.round((235-lum)/85*255);p[i]=p[i+1]=p[i+2]=Math.min(p[i],p[i+1],p[i+2],60);p[i+3]=Math.min(p[i+3],a)}
+    x.putImageData(d,0,0);const url=cv.toDataURL("image/png"),bin=atob(url.split(",")[1]),bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    const res={dataURL:url,bytes,w,h};FIRMAS.set(f.ruta,res);return res}catch(e){return null}}
 async function subirCopias(quien,files){
+  if(quien.startsWith("firma:"))return subirFirma(quien.split(":")[1],files[0]);
   const nuevos=await subirArchivos(files);
   if(quien==="comprador"){CT.ed.dniComprador=[...(CT.ed.dniComprador||[]),...nuevos];await guardarC();repintar()}
   else{const k=quien.split(":")[1];const r=repsDelFormulario();r[k]=r[k]||{};r[k].dniArchivos=[...(r[k].dniArchivos||[]),...nuevos];await guardarReps(r);repintar()}
@@ -464,10 +485,12 @@ async function pdfContrato(c,k){
   await parrafo("Y en prueba de conformidad, las partes firman este contrato por duplicado y en cada una de sus hojas, en el lugar, fecha y hora del encabezamiento.",{sep:1});
 
   /* --- firmas --- */
+  const firmaV=c.rep?await firmaRep(c.rep):null;
   const hF=30*k;await sitio(hF);const bw=(AW-8)/2;
   [[M,"PARTE VENDEDORA",[e.razonSocial||"Huelsan SL",c.vendedor.nombre?"p.p. "+c.vendedor.nombre:"p.p. ______________________________"]],
    [M+bw+8,"PARTE COMPRADORA",tipo==="empresa"&&p.razonSocial?[p.razonSocial,"p.p. "+([p.nombre,p.apellidos].filter(Boolean).join(" ")||"______________________________")]:[[p.nombre,p.apellidos].filter(Boolean).join(" ")||"______________________________",p.dni?"DNI "+p.dni:""]]]
-   .forEach(([x,tit,lin])=>{doc.setDrawColor(200,197,190);doc.setLineWidth(.3);doc.roundedRect(x,y,bw,hF,2,2);font(1,7*k,CH);doc.text(tit,x+3,y+4.5*k);
+   .forEach(([x,tit,lin],ix)=>{doc.setDrawColor(200,197,190);doc.setLineWidth(.3);doc.roundedRect(x,y,bw,hF,2,2);
+     if(ix===0&&firmaV){const maxW=bw-10,maxH=hF-14*k,r=Math.min(maxW/firmaV.w,maxH/firmaV.h),w=firmaV.w*r,h=firmaV.h*r;doc.addImage(firmaV.dataURL,"PNG",x+(bw-w)/2,y+hF-8*k-h,w,h)}font(1,7*k,CH);doc.text(tit,x+3,y+4.5*k);
      font(0,7.6*k);doc.text(lin.filter(Boolean),x+3,y+hF-6.5*k)});
   y+=hF;
 
@@ -521,5 +544,6 @@ async function descargarContrato(c){
   doc.save("Contrato"+(c.numero?"-"+c.numero:"")+(quien?"-"+quien:"")+(c.vehiculo&&c.vehiculo.matricula?"-"+c.vehiculo.matricula:"")+".pdf");
   if(doc.__principal>2)toast("El contrato ocupa más de 2 páginas: acorta las observaciones o los defectos.",6000);
 }
-window.HuelsanContratos={generarContrato,desdeFactura,contratoVacio,enLetra,docsDelContrato,mensajeDocs};
+const desdeLote=l=>{const c=contratoVacio();cocheEnContrato(c,l);if(c.ubicacion)c.entrega.lugar=c.ubicacion;return c};
+window.HuelsanContratos={repintarLista:()=>{if((S.tab==="contratos"&&!CT.ed)||S.tab==="vehiculos")pintar()},firmaRep,DOCS,desdeLote,generarContrato,desdeFactura,contratoVacio,enLetra,docsDelContrato,mensajeDocs,lista:()=>[...CT.lista.values()],reps:()=>CT.reps,abrir,abrirDesdeFactura,abrirDesdeLote};
 })();
