@@ -1126,6 +1126,17 @@ function accionesOtras(a){
   else if(a==="prov-importar")importarProveedores().catch(e=>toast(e.message,6000));
   else if(a==="guardar-emisor")guardarEmisor().catch(e=>toast(e.message,6000));
 }
+/* Enter dentro de un diálogo: el navegador pulsaría el PRIMER botón del formulario (Cancelar o Borrar) y cerraría sin guardar.
+   Aquí Enter pulsa el botón principal (Guardar, Apuntar, Continuar…) tras comprobar los campos obligatorios; en un área de texto sigue siendo un salto de línea. */
+document.addEventListener("keydown",e=>{
+  if(e.key!=="Enter"||e.isComposing||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey)return;
+  const t=e.target;if(!t||!t.closest||/^(TEXTAREA|BUTTON|A|SELECT)$/.test(t.tagName))return;
+  if(t.tagName==="INPUT"&&["button","submit","reset","checkbox","radio","file"].includes(t.type))return;
+  const f=t.closest("dialog form");if(!f)return;
+  e.preventDefault();
+  const ok=[...f.querySelectorAll("button.primary")].find(b=>!b.disabled&&!b.hidden&&(b.type||"submit")==="submit"&&b.value&&!["no","cancel","cancelar","borrar"].includes(b.value));
+  if(ok){if(f.checkValidity())f.requestSubmit(ok);else f.reportValidity()}
+},true);
 document.addEventListener("click",e=>{
   const t=e.target;
   if(t.closest("[data-acc=guardar-emisor]"))e.preventDefault();
