@@ -1126,6 +1126,9 @@ function accionesOtras(a){
   else if(a==="prov-importar")importarProveedores().catch(e=>toast(e.message,6000));
   else if(a==="guardar-emisor")guardarEmisor().catch(e=>toast(e.message,6000));
 }
+/* Un campo de fecha avisa de cambio en cuanto el año tiene un dígito (0002…): no se guarda ni se repinta hasta que el año es razonable (1900-2199) */
+document.addEventListener("input",e=>{const t=e.target;if(t&&t.type==="date"&&t.value&&!/^(19|20|21)\d\d-/.test(t.value))e.stopImmediatePropagation()},true);
+document.addEventListener("change",e=>{const t=e.target;if(t&&t.type==="date"&&t.value&&!/^(19|20|21)\d\d-/.test(t.value))e.stopImmediatePropagation()},true);
 /* Enter dentro de un diálogo: el navegador pulsaría el PRIMER botón del formulario (Cancelar o Borrar) y cerraría sin guardar.
    Aquí Enter pulsa el botón principal (Guardar, Apuntar, Continuar…) tras comprobar los campos obligatorios; en un área de texto sigue siendo un salto de línea. */
 document.addEventListener("keydown",e=>{
