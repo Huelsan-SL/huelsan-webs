@@ -816,12 +816,6 @@
   "ancla": "coches",
   "campos": [
    {
-    "clave": "coches.vendidopor",
-    "etiqueta": "Texto antes del precio de venta de un vendido («Vendido por 12.900 €»)",
-    "defecto": "Vendido por",
-    "largo": false
-   },
-   {
     "clave": "coches.vendido",
     "etiqueta": "Texto en lugar del precio de un vendido (si no hay precio de venta)",
     "defecto": "Vendido",
