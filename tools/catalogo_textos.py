@@ -75,7 +75,7 @@ ETIQ = {
     "opiniones.atencion": "Opiniones: atención y trato", "opiniones.coche": "Opiniones: estado del coche", "opiniones.rapidez": "Opiniones: rapidez",
     "opiniones.tramites": "Opiniones: papeleo y entrega", "opiniones.precio": "Opiniones: precio",
     "opiniones.rec.si": "Opiniones: «Nos recomendaría»", "opiniones.rec.quizas": "Opiniones: «Probablemente nos recomendaría»", "opiniones.rec.no": "Opiniones: «No nos recomendaría»",
-    "estado.vendido": "Etiqueta «Vendido»", "coches.vendido": "Texto en lugar del precio de un vendido", "coches.antes": "Lectura del precio tachado («Antes»)",
+    "estado.vendido": "Etiqueta «Vendido»", "coches.vendido": "Texto en lugar del precio de un vendido (si no hay precio de venta)", "coches.vendidopor": "Texto antes del precio de venta de un vendido («Vendido por 12.900 €»)", "coches.antes": "Lectura del precio tachado («Antes»)",
     "coches.rebajado": "Etiqueta «Precio rebajado»", "ficha.ahorro": "Ahorro en la ficha ({v} = importe)", "ficha.vendido": "Aviso en la ficha de un vendido",
     "ficha.boton.vendido": "Botón de la ficha de un vendido", "filtros.vendidos": "Opción «Vendidos» del filtro",
     "ficha.ubicacion": "Ubicación en la ficha ({v} = lugar)", "filtros.ubicacion": "Filtro «Ubicación»",

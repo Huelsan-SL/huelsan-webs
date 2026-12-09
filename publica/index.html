@@ -223,6 +223,7 @@ nav.menu a:hover{border-color:var(--green)}
 .car.es-vendido .ph img{filter:grayscale(.55) brightness(.92)}
 .car.es-vendido .ph::after{content:"";position:absolute;inset:0;background:rgba(14,42,71,.12);pointer-events:none}
 .vendido-txt{color:#B42318;text-transform:uppercase;letter-spacing:.06em}
+.p-vendido{color:var(--muted,#5b6470);white-space:nowrap}
 .p-ant{color:var(--muted);font-weight:600;font-size:.72em;text-decoration-thickness:2px;margin-right:4px}
 .p-oferta{color:#1E9E52}
 .ubic{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--muted);margin-top:6px;min-width:0}
@@ -735,7 +736,7 @@ let COCHES=[];
 // orden por defecto: en stock, por encargo y, al final, los vendidos (se quedan en la web marcados como VENDIDO)
 const RANGO=c=>({stock:0,encargo:1,vendido:2}[c.disponibilidad]??1);
 // precio: los vendidos no lo muestran; las bajadas se ven con el precio anterior tachado
-const precioHtml=c=>c.disponibilidad==="vendido"?`<span class="vendido-txt">${esc(T("coches.vendido","Vendido"))}</span>`
+const precioHtml=c=>c.disponibilidad==="vendido"?(+c.precio_vendido>0?`<span class="vendido-txt">${esc(T("coches.vendidopor","Vendido por"))}</span> <span class="p-vendido">${esc(eur(c.precio_vendido))}</span>`:`<span class="vendido-txt">${esc(T("coches.vendido","Vendido"))}</span>`)
   :c.precio?`${c.precio_anterior>c.precio?`<s class="p-ant" aria-label="${esc(T("coches.antes","Antes"))} ${esc(eur(c.precio_anterior))}">${esc(eur(c.precio_anterior))}</s> `:""}<span class="${c.precio_anterior>c.precio?"p-oferta":""}">${esc(eur(c.precio))}</span>`
   :esc(T("coches.consultar","Consultar precio"));
 /* Marca, modelo, combustible y color «de catálogo» para los filtros (catalogo.js): agrupan las distintas formas en que BCA escribe lo mismo.
