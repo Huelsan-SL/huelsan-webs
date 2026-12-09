@@ -1049,6 +1049,9 @@ function vistaResumen(){
     <button class="btn" data-acc="zip-pdf">Facturas emitidas ${per()} en PDF (ZIP)</button>
     <button class="btn" data-acc="zip-recibidas">Facturas recibidas ${per()} (ZIP)</button></div>
     <div class="row" style="gap:6px"><span class="muted">Los libros se descargan en Excel con formato. Si los prefieres en CSV:</span><button class="btn sm ghost" data-acc="csv-resumen">Resumen</button><button class="btn sm ghost" data-acc="csv-expedidas">Expedidas</button><button class="btn sm ghost" data-acc="csv-recibidas">Recibidas</button><button class="btn sm ghost" data-acc="csv-rebu">REBU</button></div>
+    <div class="row" style="gap:6px"><b>Banco ${per()}</b><span class="muted">(creados desde los extractos subidos en «Banco»):</span>
+    <button class="btn" data-acc="bk-xlsx">Listado conciliado (Excel)</button><button class="btn" data-acc="bk-listado-pdf">Listado conciliado (PDF)</button>
+    <button class="btn" data-acc="bk-n43">Extracto N43</button><button class="btn" data-acc="bk-extracto-pdf">Extracto (PDF)</button><button class="btn" data-acc="bk-zip">Todo el banco (ZIP)</button></div>
     <p class="muted" style="margin:0">Los pagos en efectivo sin factura no salen en los libros de IVA (sí en los balances de los coches).</p>
     <p class="muted" style="margin:0">Conservad las facturas y estos libros al menos 4 años (Ley General Tributaria) y 6 años la documentación contable (Código de Comercio).</p></div>
   ${cardGestoria(anio)}`;
@@ -1109,6 +1112,15 @@ function hojaDeFilas(def,filas,anio,tq){
   const cab=filas[0];
   return{nombre:def.hoja,titulo:`${def.titulo} · ${nomPeriodo(anio,tq)}`,subtitulo:subtituloLibro(anio,tq),pie:`${(S.emisor&&S.emisor.razonSocial)||"Huelsan SL"} · ${def.titulo}`,
     columnas:cab.map(t=>({t,...(ESPEC[t]||{})})),filas:filas.slice(1)};
+}
+async function bancoDescarga(acc){
+  if(!window.HuelsanBancoExport)throw new Error("El módulo de banco no está cargado");
+  toast("Preparando banco…",30000);await cargarJSZip();
+  const x=await HuelsanBancoExport.paquete(S.res.anio,S.res.tq);
+  if(!x.archivos.length)throw new Error("No hay movimientos de banco en ese periodo. Sube el extracto en la pestaña «Banco».");
+  const q={"bk-xlsx":a=>/^Listado.*\.xlsx$/.test(a.ruta),"bk-listado-pdf":a=>/^Listado.*\.pdf$/.test(a.ruta),"bk-n43":a=>/\.n43$/.test(a.ruta),"bk-extracto-pdf":a=>/^Extracto.*\.pdf$/.test(a.ruta)}[acc];
+  if(q){const a=x.archivos.find(q);descargarBlob(a.datos,a.ruta);toast("Descargado: "+a.ruta,5000);return}
+  const z=new JSZip();x.archivos.forEach(a=>z.file(a.ruta,a.datos));descargarBlob(await z.generateAsync({type:"blob"}),`banco-${sufijo(S.res.anio,S.res.tq)}.zip`);toast("ZIP del banco descargado",5000);
 }
 async function libroDescarga(acc){
   const[tipo,k]=acc.split("-");const def=LIBROS[k==="rebu"?"rebu":k];if(!def)return;const anio=S.res.anio,tq=S.res.tq;
@@ -1216,6 +1228,7 @@ function accionesOtras(a,b){
   else if(a.startsWith("csv-")||a.startsWith("xls-"))libroDescarga(a).catch(e=>toast(e.message,6000));
   else if(a==="zip-pdf")zipPDF(S.res.anio,S.res.tq).catch(e=>toast(e.message,6000));
   else if(a==="zip-recibidas")zipRecibidas(S.res.anio,S.res.tq).catch(e=>toast(e.message,6000));
+  else if(a.startsWith("bk-"))bancoDescarga(a).catch(e=>toast(e.message,6000));
   else if(a==="zip-gestoria")zipGestoria(S.res.anio,S.res.tq,false).catch(e=>toast(e.message,6000));
   else if(a==="zip-gestoria-nuevo")zipGestoria(S.res.anio,S.res.tq,true).catch(e=>toast(e.message,6000));
   else if(a==="env-registrar"){const p=pendientes(S.res.anio,S.res.tq);confirmar("Marcar como enviado",`Se marcarán como enviadas ${p.em.length} facturas emitidas y ${p.re.length} recibidas y ${p.mv.length} movimientos de banco de ${per()} (fecha ${fecha(S.res.env_fecha||hoyISO())}).`,"Marcar como enviado").then(ok=>ok&&registrarEnvio(S.res.anio,S.res.tq,p.em,p.re,p.mv)).catch(e=>toast(e.message,6000))}
