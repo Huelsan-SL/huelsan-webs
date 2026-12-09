@@ -41,6 +41,27 @@ function hojaListado(movs,anio,tq,titulo){
     filas:filasListado(movs)};
 }
 
+/* ---------- facturas sin movimiento en el banco ---------- */
+function rangoMovs(movs){const f=movs.map(m=>m.fecha).filter(Boolean).sort();return[f[0],f[f.length-1]]}
+function sinMov(movs,anio,tq){
+  if(!MB().sinMovimiento||!movs.length)return[];const[d,h]=rangoMovs(movs);const x=MB().sinMovimiento(d,h);const c=MB().comDe;
+  const fil=[];
+  x.gastos.filter(g=>enPeriodo(g.fecha,anio,tq)).forEach(g=>fil.push([g.fecha,"Recibida",`${g.proveedor||""}${g.numFactura?" · Fra. "+g.numFactura:""}`,+g.total||0,nz(g.formaPago),nz(c("gasto",g.id))]));
+  x.facturas.filter(f=>enPeriodo(f.fechaExpedicion,anio,tq)).forEach(f=>fil.push([f.fechaExpedicion,"Emitida",`${f.codigo||""} · ${(f.cliente||{}).nombre||""}`,+(f.totales||{}).total||0,"",nz(c("factura",f.id))]));
+  return fil.sort((a,b)=>nz(a[0]).localeCompare(nz(b[0])));
+}
+function hojaSinMov(filas,anio,tq){
+  const emp=(S.emisor&&S.emisor.razonSocial)||"Huelsan SL";
+  return{nombre:"Facturas sin movimiento",titulo:`Facturas sin movimiento en el banco · ${nomPeriodo(anio,tq)}`,subtitulo:`${emp}  ·  Facturas cuyo pago o cobro no aparece en los extractos subidos  ·  ${filas.length} facturas`,pie:`${emp} · Banco`,
+    columnas:[{t:"Fecha",tipo:"fecha"},{t:"Tipo",ancho:12},{t:"Factura / proveedor o cliente",tipo:"largo",ancho:52},{t:"Importe",tipo:"dinero",total:1},{t:"Forma de pago",ancho:18},{t:"Comentario para la gestoría",tipo:"largo",ancho:44}],filas};
+}
+function pdfSinMov(filas,anio,tq){
+  const emp=(S.emisor&&S.emisor.razonSocial)||"Huelsan SL";
+  return pdfTabla({titulo:`Facturas sin movimiento en el banco · ${nomPeriodo(anio,tq)}`,subtitulo:`${emp}  ·  Facturas cuyo pago o cobro no aparece en los extractos subidos  ·  Generado el ${fechaES(hoyISO())}`,pie:`${emp} · Facturas sin movimiento`,
+    cols:[{t:"Fecha",w:16},{t:"Tipo",w:16},{t:"Factura / proveedor o cliente",w:70,max:3},{t:"Importe (€)",w:22,a:"r"},{t:"Comentario para la gestoria",w:60,max:4}],
+    filas:filas.map(f=>[fechaES(f[0]),f[1],f[2],num2(f[3]),f[5]]),totales:["TOTAL",`${filas.length}`,"",num2(filas.reduce((s,f)=>s+f[3],0)),""]});
+}
+
 /* ---------- PDF con tabla ---------- */
 function pdfTabla(o){
   if(!window.jspdf)throw new Error("No se ha podido cargar el generador de PDF");
@@ -135,11 +156,13 @@ async function paquete(anio,tq,excluir){
   if(!movs.length)return{movs,archivos:[],pendientesDeFactura:0};
   const suf=sufijo(anio,tq),emp=(S.emisor&&S.emisor.razonSocial)||"HUELSAN SL";
   const arch=[];
-  arch.push({ruta:`Listado conciliado ${suf}.xlsx`,datos:await HuelsanXLSX.blob([hojaListado(movs,anio,tq)])});
+  const sm=sinMov(movs,anio,tq);
+  arch.push({ruta:`Listado conciliado ${suf}.xlsx`,datos:await HuelsanXLSX.blob([hojaListado(movs,anio,tq),...(sm.length?[hojaSinMov(sm,anio,tq)]:[])])});
   arch.push({ruta:`Listado conciliado ${suf}.pdf`,datos:pdfListado(movs,anio,tq)});
+  if(sm.length)arch.push({ruta:`Facturas sin movimiento ${suf}.pdf`,datos:pdfSinMov(sm,anio,tq)});
   arch.push({ruta:`Extracto ${suf}.n43`,datos:new Blob([n43(movs,emp)],{type:"text/plain;charset=us-ascii"})});
   arch.push({ruta:`Extracto ${suf}.pdf`,datos:pdfExtracto(movs,anio,tq)});
-  return{movs,archivos:arch,pendientesDeFactura:movs.filter(m=>!enlacesDe(m).length).length,conComentario:movs.filter(m=>nz(m.comentario).trim()).length};
+  return{movs,archivos:arch,pendientesDeFactura:movs.filter(m=>!enlacesDe(m).length).length,conComentario:movs.filter(m=>nz(m.comentario).trim()).length,sinMovimiento:sm.length};
 }
 window.HuelsanBancoExport={movimientosPeriodo,paquete,n43,hojaListado,pdfListado,pdfExtracto,_t:{agrupar,partesCuenta,asc,filasListado}};
 })();

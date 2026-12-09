@@ -147,8 +147,8 @@ function vistaBanco(){
   if(B.vista==="pagos")cuerpo=`<p class="muted" style="margin:0">Pagos del banco sin factura enlazada. Enlázalos con su gasto, crea el gasto subiendo la factura, o márcalos si no necesitan factura (traspasos, impuestos, nóminas…).</p>`+tabla(filtra(pagos));
   else if(B.vista==="cobros")cuerpo=`<p class="muted" style="margin:0">Cobros del banco sin factura de venta enlazada.</p>`+tabla(filtra(cobros));
   else if(B.vista==="faltan")cuerpo=`<p class="muted" style="margin:0">Facturas pagadas o cobradas por banco entre el ${fecha(desde)} y el ${fecha(hasta)} que no tienen movimientos enlazados por todo su importe (una factura puede tener varios pagos; se avisa mientras quede parte sin enlazar). Puede que falte subir el extracto o que se pagaran de otra forma (cámbialo en el gasto).</p>
-    <h3>Gastos sin movimiento (${gSin.length})</h3>${gSin.length?`<div class="tw"><table><tbody>${gSin.map(g=>`<tr data-gasto="${esc(g.id)}" style="cursor:pointer"><td>${fecha(g.fecha)}</td><td>${esc(g.proveedor||"")}<div class="muted">${esc(g.numFactura?"Fra. "+g.numFactura:"")} · ${esc(g.formaPago||"")}</div></td><td class="num">${eur(g.total)}${pendTxt(cubierto(gU,g.id),Math.abs(+g.total||0))}</td></tr>`).join("")}</tbody></table></div>`:`<p class="muted" style="margin:0">Ninguno.</p>`}
-    <h3>Facturas de venta sin movimiento (${fSin.length})</h3>${fSin.length?`<div class="tw"><table><tbody>${fSin.map(f=>`<tr data-ir-factura="${esc(f.id)}" style="cursor:pointer"><td>${esc(f.codigo)}</td><td>${fecha(f.fechaExpedicion)}</td><td>${esc((f.cliente||{}).nombre||"")}</td><td class="num">${eur((f.totales||{}).total)}${pendTxt(cubierto(fU,f.id),cobroBanco(f))}</td></tr>`).join("")}</tbody></table></div>`:`<p class="muted" style="margin:0">Ninguna.</p>`}`;
+    <h3>Gastos sin movimiento (${gSin.length})</h3>${gSin.length?`<div class="tw"><table><tbody>${gSin.map(g=>`<tr><td data-gasto="${esc(g.id)}" style="cursor:pointer">${fecha(g.fecha)}</td><td data-gasto="${esc(g.id)}" style="cursor:pointer">${esc(g.proveedor||"")}<div class="muted">${esc(g.numFactura?"Fra. "+g.numFactura:"")} · ${esc(g.formaPago||"")}</div>${comDe("gasto",g.id)?`<div style="color:var(--acc,#1F3A5F);font-size:12.5px;white-space:pre-line">💬 ${esc(comDe("gasto",g.id))}</div>`:""}</td><td class="num" data-gasto="${esc(g.id)}" style="cursor:pointer">${eur(g.total)}${pendTxt(cubierto(gU,g.id),Math.abs(+g.total||0))}</td><td><button class="btn sm ghost" data-bk-comdoc="gasto|${esc(g.id)}">${comDe("gasto",g.id)?"Editar comentario":"+ Comentario para la gestoría"}</button></td></tr>`).join("")}</tbody></table></div>`:`<p class="muted" style="margin:0">Ninguno.</p>`}
+    <h3>Facturas de venta sin movimiento (${fSin.length})</h3>${fSin.length?`<div class="tw"><table><tbody>${fSin.map(f=>`<tr><td data-ir-factura="${esc(f.id)}" style="cursor:pointer">${esc(f.codigo)}</td><td>${fecha(f.fechaExpedicion)}</td><td data-ir-factura="${esc(f.id)}" style="cursor:pointer">${esc((f.cliente||{}).nombre||"")}${comDe("factura",f.id)?`<div style="color:var(--acc,#1F3A5F);font-size:12.5px;white-space:pre-line">💬 ${esc(comDe("factura",f.id))}</div>`:""}</td><td class="num">${eur((f.totales||{}).total)}${pendTxt(cubierto(fU,f.id),cobroBanco(f))}</td><td><button class="btn sm ghost" data-bk-comdoc="factura|${esc(f.id)}">${comDe("factura",f.id)?"Editar comentario":"+ Comentario para la gestoría"}</button></td></tr>`).join("")}</tbody></table></div>`:`<p class="muted" style="margin:0">Ninguna.</p>`}`;
   else if(B.vista==="enlazados")cuerpo=tabla(filtra(enl));
   else cuerpo=tabla(filtra(movs));
   return`<div class="row sp"><div><h1>Conciliación bancaria</h1><p class="muted" style="margin:4px 0 0">Sube el extracto del banco (Excel, CSV o Norma 43). Se cogen la fecha, el importe y el concepto de cada movimiento y se enlazan con los gastos y las facturas para ver qué pago no tiene factura y qué factura no aparece en el banco. Subir el mismo extracto otra vez no duplica nada.</p></div>
@@ -171,6 +171,7 @@ document.addEventListener("click",async e=>{if(S.tab!=="banco")return;const t=e.
     const ms=t.closest("[data-bk-mas]");if(ms){await elegirManual(ms.dataset.bkMas,true);return}
     const qu=t.closest("[data-bk-quitar]");if(qu){await enlazar(qu.dataset.bkQuitar,null);toast("Desenlazado");return}
     const cm=t.closest("[data-bk-coment]");if(cm){const id=cm.dataset.bkComent,m=B.movs.get(id);if(!m)return;const txt=await pedirComentario(m.comentario||"");if(txt!=null){await guardarComentario(id,txt);toast(txt?"Comentario guardado":"Comentario quitado")}return}
+    const cd=t.closest("[data-bk-comdoc]");if(cd){const[tp,id]=cd.dataset.bkComdoc.split("|");const txt=await pedirComentario(comDe(tp,id));if(txt!=null){await guardarComDoc(tp,id,txt);toast(txt?"Comentario guardado":"Comentario quitado");pintar()}return}
     const ig=t.closest("[data-bk-ignorar]");if(ig){const m=await pedirMotivo();if(m)await enlazar(ig.dataset.bkIgnorar,{tipo:"ignorar",motivo:m});return}
     const el=t.closest("[data-bk-elegir]");if(el){await elegirManual(el.dataset.bkElegir);return}
     const cg=t.closest("[data-bk-gasto]");if(cg){crearGasto(cg.dataset.bkGasto);return}
@@ -217,5 +218,14 @@ function crearGasto(id){const m=B.movs.get(id);if(!m)return;
     for(let i=0;i<20;i++){const nuevo=[...S.gastos.keys()].find(k=>!antes.has(k));if(nuevo){await enlazar(id,{tipo:"gasto",id:nuevo});toast("Gasto creado y enlazado con el movimiento");return}await new Promise(r=>setTimeout(r,500))}},400);
 }
 const cubiertoFactura=id=>cubierto(enlazados().f,id);
-window.HuelsanBanco={leerN43,leerTabla,leerCSV,candidatos,cubiertoFactura,movimientos:()=>[...B.movs.values()],enls,asig};
+const comDoc=()=>((S.cont.get("comentarios")||{}).m||{});
+const comDe=(tipo,id)=>comDoc()[tipo+":"+id]||"";
+async function guardarComDoc(tipo,id,txt){const m={...comDoc()},k=tipo+":"+id;if(txt)m[k]=txt;else delete m[k];await S.db.doc("facturacion/comentarios").set({m})}
+function sinMovimiento(desde,hasta){
+  const{g:gU,f:fU}=enlazados();const ok=f=>f&&(!desde||f>=desde)&&(!hasta||f<=hasta);
+  const gastos=[...S.gastos.values()].filter(g=>!g.sinFactura&&g.formaPago!=="Efectivo"&&g.pagado!==false&&ok(g.fecha)&&cubierto(gU,g.id)<Math.abs(+g.total||0)-0.02);
+  const cb=f=>r2((f.cobros||[]).filter(c=>c.medio!=="Efectivo").reduce((s,c)=>s+(+c.importe||0),0));
+  const facturas=emitidas().filter(f=>!f.anulada&&cb(f)>0&&ok(f.fechaExpedicion)&&cubierto(fU,f.id)<cb(f)-0.02);
+  return{gastos,facturas}}
+window.HuelsanBanco={comDe,sinMovimiento,leerN43,leerTabla,leerCSV,candidatos,cubiertoFactura,movimientos:()=>[...B.movs.values()],enls,asig};
 })();

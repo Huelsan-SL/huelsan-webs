@@ -1165,7 +1165,7 @@ async function zipGestoria(anio,tq,soloNuevo){
     bancoInfo.archivos.forEach(a=>z.file("4 - Banco/"+a.ruta,a.datos))}
   const efectivo=[...S.gastos.values()].filter(g=>g.sinFactura&&enPeriodo(g.fecha,anio,tq)).length;
   const txt=[`ENVÍO A LA GESTORÍA · ${per()}`,`Preparado el ${fecha(hoyISO())}`,soloNuevo?"Contenido: solo las facturas que no se habían enviado antes (los libros van completos).":"Contenido: todo el periodo.","",
-    `Facturas emitidas incluidas: ${em.length}`,`Facturas recibidas incluidas: ${re.length}`,`Movimientos de banco incluidos: ${mv.length}${bancoInfo?` (${bancoInfo.pendientesDeFactura} sin factura enlazada, ${bancoInfo.conComentario} con comentario)`:""}`,"",
+    `Facturas emitidas incluidas: ${em.length}`,`Facturas recibidas incluidas: ${re.length}`,`Movimientos de banco incluidos: ${mv.length}${bancoInfo?` (${bancoInfo.pendientesDeFactura} sin factura enlazada, ${bancoInfo.conComentario} con comentario; ${bancoInfo.sinMovimiento} facturas sin movimiento en el banco)`:""}`,"",
     sinArchivo.length?`Facturas recibidas SIN archivo (hay que enviarlas aparte):\n- ${sinArchivo.join("\n- ")}`:"Todas las facturas recibidas tienen archivo.",
     efectivo?`\nGastos pagados en efectivo sin factura en el periodo: ${efectivo} (no salen en los libros de IVA).`:"","",
     "Libros: resumen de IVA (modelo 303), expedidas, recibidas y bienes usados (REBU), en Excel.",mv.length?"Banco: listado conciliado (Excel y PDF) y extracto en N43 y PDF, generados por la aplicación a partir de los extractos subidos.":"Banco: no hay movimientos en este periodo (o ya se enviaron)."].join("\n");
