@@ -233,6 +233,17 @@ nav.menu a:hover{border-color:var(--green)}
 .tag.vendido{background:#FDECEA;color:#B42318}
 .fprice .ahorro{background:#E6F5EC;color:#178643;font-weight:800;font-size:13px;border-radius:999px;padding:5px 10px}
 .nfotos{position:absolute;right:12px;bottom:12px;font-size:12px;font-weight:700;background:rgba(9,28,49,.75);color:#fff;padding:3px 9px;border-radius:999px}
+.vendidos{margin-top:34px;padding-top:22px;border-top:1px solid var(--line)}
+.vendidos h3{margin:0 0 12px;font-size:16px;font-weight:800;color:var(--muted)}
+.cars-v{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(168px,46%),1fr));gap:10px}
+.car-v{background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:grid;grid-template-rows:auto 1fr;text-align:left;cursor:pointer;padding:0;font:inherit;color:inherit;min-width:0}
+.car-v .ph{aspect-ratio:16/10;background:var(--soft);position:relative}
+.car-v .ph img{width:100%;height:100%;object-fit:cover;display:block;filter:grayscale(.55) brightness(.92)}
+.car-v .b{padding:8px 10px 10px;display:grid;gap:2px}
+.car-v .t{font-size:13.5px;font-weight:700;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.car-v .sp{font-size:12px;color:var(--muted)}
+.car-v .p{font-size:12.5px;font-weight:800;margin-top:2px}
+.car-v .vendido-txt{font-size:12px}
 .car .b{padding:16px 18px 18px;display:grid;gap:6px}
 .car .t{font-size:18px;font-weight:800;line-height:1.25}
 .car .v{font-size:13.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -601,6 +612,7 @@ dl.kv dd{margin:0;font-weight:700;overflow-wrap:anywhere}
       </div>
       <datalist id="dl-marcas"></datalist><datalist id="dl-modelos"></datalist>
       <div class="cars" id="cars"></div>
+      <section class="vendidos" id="vendidos" hidden aria-labelledby="vendidos-t"><h3 id="vendidos-t" data-t="coches.vendidos.titulo">Vendidos recientemente</h3><div class="cars-v" id="cars-v"></div></section>
       <div class="aviso-stock"><b data-t="stock.aviso">Si buscas un vehículo con otras características, también podemos localizarlo a través de nuestro servicio de búsqueda personalizada.</b><a class="btn verde" href="#busqueda"><span data-t="stock.boton">Solicitar búsqueda personalizada</span></a></div>
     </div>
   </section>
@@ -886,13 +898,19 @@ function pintarCoches(){
   $("#f-chips").innerHTML=act.map(([id,t])=>`<button type="button" class="chip-f" data-quitar="${id}" aria-label="Quitar filtro ${esc(t)}">${esc(t)}<span aria-hidden="true">✕</span></button>`).join("");
   $("#f-limpiar").hidden=!act.length;
   const nf=act.filter(([id])=>id!=="f-q").length;$("#f-n").hidden=!nf;$("#f-n").textContent=nf;
-  $("#cars").innerHTML=lista.length?lista.map(c=>`<button type="button" class="car${c.disponibilidad==="vendido"?" es-vendido":""}" data-ficha="${esc(c.id)}" aria-label="Ver ${esc(titulo(c))}">
+  const activos=lista.filter(c=>c.disponibilidad!=="vendido"),vendidos=lista.filter(c=>c.disponibilidad==="vendido");
+  $("#cars").hidden=!activos.length&&!!vendidos.length;
+  $("#vendidos").hidden=!vendidos.length;
+  $("#cars-v").innerHTML=vendidos.map(c=>`<button type="button" class="car-v" data-ficha="${esc(c.id)}" aria-label="Ver ${esc(titulo(c))}">
+    <div class="ph">${c.fotos[0]?`<img src="${esc(c.fotos[0])}" alt="" loading="lazy">`:""}</div>
+    <div class="b"><div class="t">${esc(titulo(c))}</div><div class="sp tnum">${[c.anio,c.km!=null?num(c.km)+" km":null].filter(Boolean).map(esc).join(" · ")}</div><div class="p tnum">${precioHtml(c)}</div></div></button>`).join("");
+  $("#cars").innerHTML=activos.length?activos.map(c=>`<button type="button" class="car${c.disponibilidad==="vendido"?" es-vendido":""}" data-ficha="${esc(c.id)}" aria-label="Ver ${esc(titulo(c))}">
     <div class="ph">${c.fotos[0]?`<img src="${esc(c.fotos[0])}" alt="" loading="lazy">`:""}<span class="badge ${esc(c.disponibilidad)}">${esc(DISP[c.disponibilidad]||"")}</span>${c.oferta&&c.disponibilidad!=="vendido"?`<span class="badge ${esc(claseOferta(c))}">${esc(etiquetaOferta(c))}</span>`:c.precio_anterior>c.precio&&c.disponibilidad!=="vendido"?`<span class="badge rebaja">${esc(T("coches.rebajado","Precio rebajado"))}</span>`:""}${c.fotos.length>1?`<span class="nfotos">${c.fotos.length} ${esc(T("coches.fotos","fotos"))}</span>`:""}</div>
     <div class="b"><div class="t">${esc(titulo(c))}</div>${c.version?`<div class="v">${esc(c.version)}</div>`:""}
       <div class="sp tnum">${[c.anio,c.km!=null?num(c.km)+" km":null,c.combustible,cambioDe(c),c.cv?c.cv+" CV":null].filter(Boolean).map(x=>`<span>${esc(x)}</span>`).join("")}</div>
       ${c.ubicacion?`<div class="ubic"><svg aria-hidden="true"><use href="#i-pin"/></svg><span>${esc(c.ubicacion)}</span></div>`:""}
       <div class="p tnum">${precioHtml(c)}</div></div></button>`).join("")
-    :`<div class="empty"><strong>${esc(COCHES.length?T("coches.sinresultados.titulo","Ningún vehículo con estos filtros"):T("coches.vacio.titulo","Próximamente publicaremos nuevos vehículos"))}</strong>${esc(COCHES.length?T("coches.sinresultados.texto","Prueba con otros filtros o deja que lo busquemos por ti."):T("coches.vacio.texto","Si buscas un vehículo concreto, puedes solicitar una búsqueda personalizada."))}<div style="margin-top:14px"><button type="button" class="btn verde" id="f-encargo">${esc(T("coches.sinresultados.boton","Búscamelo"))}</button></div></div>`}
+    :vendidos.length?"":`<div class="empty"><strong>${esc(COCHES.length?T("coches.sinresultados.titulo","Ningún vehículo con estos filtros"):T("coches.vacio.titulo","Próximamente publicaremos nuevos vehículos"))}</strong>${esc(COCHES.length?T("coches.sinresultados.texto","Prueba con otros filtros o deja que lo busquemos por ti."):T("coches.vacio.texto","Si buscas un vehículo concreto, puedes solicitar una búsqueda personalizada."))}<div style="margin-top:14px"><button type="button" class="btn verde" id="f-encargo">${esc(T("coches.sinresultados.boton","Búscamelo"))}</button></div></div>`}
 FIL.forEach(id=>$("#"+id).addEventListener("change",()=>{if(id==="f-marca")opcionesModelo();if(id==="f-marca"||id==="f-modelo")pintarMM();pendiente()}));
 $("#f-orden").addEventListener("change",pendiente);
 $("#f-q").addEventListener("input",pendiente);

@@ -816,6 +816,12 @@
   "ancla": "coches",
   "campos": [
    {
+    "clave": "coches.vendidos.titulo",
+    "etiqueta": "Título de la zona de coches vendidos (debajo del stock)",
+    "defecto": "Vendidos recientemente",
+    "largo": false
+   },
+   {
     "clave": "coches.vendido",
     "etiqueta": "Texto en lugar del precio de un vendido (si no hay precio de venta)",
     "defecto": "Vendido",
