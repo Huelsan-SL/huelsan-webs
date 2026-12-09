@@ -20,7 +20,7 @@ function movimientosPeriodo(anio,tq,excluir){
 const enlacesDe=m=>MB().enls?MB().enls(m):(m.enlaces||(m.enlace?[m.enlace]:[]));
 function describir(e){
   if(e.tipo==="gasto"){const g=S.gastos.get(e.id);if(!g)return{txt:"Gasto borrado",num:""};
-    return{txt:`Factura ${+g.total<0?"de abono ":"recibida "}· ${g.proveedor||"Proveedor"} · ${fechaES(g.fecha)} · ${nz(num2(g.total))} €`,num:g.numFactura||"s/n"}}
+    return{txt:`${+g.total<0?"Abono recibido":"Factura recibida"} ${g.numFactura||"s/n"} · ${g.proveedor||"Proveedor"} · ${fechaES(g.fecha)} · ${nz(num2(g.total))} €`,num:g.numFactura||"s/n"}}
   if(e.tipo==="factura"){const f=S.facturas.get(e.id);if(!f)return{txt:"Factura borrada",num:""};
     return{txt:`Factura emitida ${f.codigo||""} · ${(f.cliente||{}).nombre||""} · ${fechaES(f.fechaExpedicion)} · ${nz(num2((f.totales||{}).total))} €`,num:f.codigo||""}}
   return{txt:`No necesita factura: ${e.motivo||""}`,num:""};
