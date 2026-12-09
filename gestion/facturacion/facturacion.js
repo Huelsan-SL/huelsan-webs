@@ -357,6 +357,7 @@ $("#vista").addEventListener("change",e=>{
   const t=e.target;
   if(t.dataset.f!=null&&!S.ed&&t.tagName==="SELECT"){S.filtro[t.dataset.f]=t.value;pintar();return}
   if(t.dataset.gf!=null&&t.tagName==="SELECT"){S.gfiltro[t.dataset.gf]=t.value;pintar();return}
+  if(t.dataset.env){S.res["env_"+t.dataset.env]=t.value;return}
   if(t.dataset.ra!=null){S.res.anio=t.value;pintar();return}
   if(t.dataset.rt!=null){S.res.tq=t.value;pintar();return}
   const a=t.dataset.accChange;
@@ -1029,9 +1030,9 @@ function vistaResumen(){
   });S.res.filas=filas;
   return`<div class="row sp"><div><h1>IVA y libros registro</h1><p class="muted" style="margin:4px 0 0">Resumen por trimestre para preparar el modelo 303 con la gestoría y descarga de los libros (en CSV, se abren con Excel). Orientativo: el REBU se calcula coche a coche con el margen de venta sobre su compra.</p></div>
     <label style="max-width:120px">Año<select data-ra>${anios.map(a=>`<option ${a===anio?"selected":""}>${a}</option>`).join("")}</select></label></div>
-  <div class="tw"><table><thead><tr><th>Trimestre</th><th class="num">Facturas</th><th class="num">Base general</th><th class="num">IVA repercutido</th><th class="num">Ventas REBU</th><th class="num">Margen REBU</th><th class="num">IVA del REBU</th><th class="num">IVA soportado</th><th class="num">Resultado</th><th></th></tr></thead><tbody>
+  <div class="tw"><table><thead><tr><th>Trimestre</th><th class="num">Facturas</th><th class="num">Base general</th><th class="num">IVA repercutido</th><th class="num">Ventas REBU</th><th class="num">Margen REBU</th><th class="num">IVA del REBU</th><th class="num">IVA soportado</th><th class="num">Resultado</th><th>Gestoría</th><th></th></tr></thead><tbody>
     ${filas.map(r=>`<tr><td><b>${r.tq}T ${anio}</b></td><td class="num">${r.n}</td><td class="num">${eur(Object.values(r.rep).reduce((s,x)=>s+x.base,0))}</td><td class="num">${eur(r.cuotaRep)}</td><td class="num">${eur(r.rebuVentas)}</td><td class="num">${eur(r.margenRebu)}</td><td class="num">${eur(r.cuotaRebu)}</td><td class="num">${eur(r.sop)}</td>
-      <td class="num"><b style="color:${r.resultado>0?"var(--bad)":"var(--ok)"}">${eur(r.resultado)}</b><div class="muted">${r.resultado>0?"a ingresar":r.resultado<0?"a compensar":""}</div></td><td><button class="btn sm" data-tq-bajar="${r.tq}">Libros del ${r.tq}T ↓</button></td></tr>`).join("")}
+      <td class="num"><b style="color:${r.resultado>0?"var(--bad)":"var(--ok)"}">${eur(r.resultado)}</b><div class="muted">${r.resultado>0?"a ingresar":r.resultado<0?"a compensar":""}</div></td><td>${estadoEnvio(anio,r.tq)}</td><td><button class="btn sm" data-tq-bajar="${r.tq}">Libros del ${r.tq}T ↓</button></td></tr>`).join("")}
   </tbody></table></div>
   <div class="card"><div class="row sp"><h3>Descargas</h3><label style="max-width:200px;flex-direction:row;align-items:center;gap:8px">Periodo<select data-rt><option value="">Año ${anio} completo</option>${[1,2,3,4].map(t=>`<option value="${t}" ${+S.res.tq===t?"selected":""}>${t}º trimestre ${anio}</option>`).join("")}</select></label></div>
     <div class="row">
@@ -1042,10 +1043,12 @@ function vistaResumen(){
     <button class="btn" data-acc="zip-pdf">Facturas emitidas ${per()} en PDF (ZIP)</button>
     <button class="btn" data-acc="zip-recibidas">Facturas recibidas ${per()} (ZIP)</button></div>
     <p class="muted" style="margin:0">Los pagos en efectivo sin factura no salen en los libros de IVA (sí en los balances de los coches).</p>
-    <p class="muted" style="margin:0">Conservad las facturas y estos libros al menos 4 años (Ley General Tributaria) y 6 años la documentación contable (Código de Comercio).</p></div>`;
+    <p class="muted" style="margin:0">Conservad las facturas y estos libros al menos 4 años (Ley General Tributaria) y 6 años la documentación contable (Código de Comercio).</p></div>
+  ${cardGestoria(anio)}`;
 }
 function bajarCSV(nombre,filas){
   const csv="﻿"+filas.map(f=>f.map(v=>{const s=typeof v==="number"?(Number.isInteger(v)?String(v):numES(v).replace(/\./g,"")):String(v??"");return/[;"\n]/.test(s)?`"${s.replace(/"/g,'""')}"`:s}).join(";")).join("\r\n");
+  if(S.csvSink){S.csvSink.push({nombre,texto:csv});return}
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));a.download=nombre;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
 }
 function csvExpedidas(anio,tq){
@@ -1076,6 +1079,58 @@ function csvRebu(anio,tq){
     const comp=x.docs.filter(g=>g.categoria==="Compra del vehículo");const m=r2(x.ventaRebu-x.compraRebu);const base=m>0?r2(m/1.21):0;
     filas.push([x.matricula,x.titulo,(x.lote&&x.lote.vin)||(vs[0].vehiculo||{}).bastidor||"",comp.map(g=>[g.proveedor,g.numFactura].filter(Boolean).join(" ")).join(" / ")||"Ficha del coche",comp[0]&&comp[0].fecha||"",x.compraRebu,vs.map(f=>f.codigo).join(" / "),vs[vs.length-1].fechaExpedicion,x.ventaRebu,m,base,m>0?r2(m-base):0])}
   bajarCSV(`libro-bienes-usados-${sufijo(anio,tq)}.csv`,filas);
+}
+
+
+/* ---------- Envíos a la gestoría: paquete del trimestre y registro de lo enviado ---------- */
+const enviosLista=()=>((S.cont.get("envios")||{}).lista||[]);
+const emitidasPer=(anio,tq)=>emitidas().filter(f=>enPeriodo(f.fechaExpedicion,anio,tq));
+const recibidasPer=(anio,tq)=>[...S.gastos.values()].filter(g=>!g.sinFactura&&enPeriodo(g.fecha,anio,tq));
+function pendientes(anio,tq){const e=new Set(),r=new Set();for(const x of enviosLista()){(x.emitidas||[]).forEach(i=>e.add(i));(x.recibidas||[]).forEach(i=>r.add(i))}
+  return{em:emitidasPer(anio,tq).filter(f=>!e.has(f.id)),re:recibidasPer(anio,tq).filter(g=>!r.has(g.id)),totE:emitidasPer(anio,tq).length,totR:recibidasPer(anio,tq).length}}
+function estadoEnvio(anio,tq){const p=pendientes(anio,tq),tot=p.totE+p.totR,n=p.em.length+p.re.length;
+  return!tot?'<span class="muted">—</span>':!n?'<span class="tag ok">Todo enviado</span>':`<span class="tag ${n===tot?"bad":"warn"}">${n} sin enviar</span><div class="muted">de ${tot}</div>`}
+function cardGestoria(anio){
+  const tq=S.res.tq,p=pendientes(anio,tq),n=p.em.length+p.re.length,hist=[...enviosLista()].sort((a,b)=>String(b.cuando||b.fecha).localeCompare(String(a.cuando||a.fecha)));
+  const nom=id=>{const f=S.facturas.get(id);return f?f.codigo||"Borrador":id};
+  return`<div class="card"><div class="row sp"><h3>Para la gestoría · ${per()}</h3><span class="muted">Elige el periodo en «Descargas» (arriba)</span></div>
+    <p style="margin:0">Facturas emitidas sin enviar: <b>${p.em.length}</b> de ${p.totE} · facturas recibidas sin enviar: <b>${p.re.length}</b> de ${p.totR}.</p>
+    <div class="row"><button class="btn primary" data-acc="zip-gestoria">Descargar todo el periodo (ZIP)</button>
+      <button class="btn" data-acc="zip-gestoria-nuevo" ${n?"":"disabled"}>Descargar solo lo que falta por enviar (ZIP)</button></div>
+    <p class="muted" style="margin:0">El ZIP lleva el resumen de IVA, los libros (expedidas, recibidas y REBU), las facturas emitidas en PDF, los archivos de las recibidas y una hoja con lo que no tiene archivo. Los libros salen siempre completos; las facturas, solo las pendientes si eliges la segunda opción. Al terminar te pregunta si lo marcas como enviado.</p>
+    <div class="g3"><label>Fecha del envío<input type="date" data-env="fecha" value="${esc(S.res.env_fecha||hoyISO())}"></label>
+      <label>Motivo / nota<input data-env="nota" value="${esc(S.res.env_nota||"")}" placeholder="Ej.: pago a cuenta 1T, modelo 303…"></label>
+      <label>Sin descargar<button class="btn" type="button" data-acc="env-registrar" ${n?"":"disabled"}>Marcar lo pendiente como enviado</button></label></div>
+    ${hist.length?`<h4 style="margin:6px 0 0">Envíos registrados</h4><div class="tw"><table><thead><tr><th>Fecha</th><th>Periodo</th><th>Motivo</th><th class="num">Emitidas</th><th class="num">Recibidas</th><th></th></tr></thead><tbody>
+      ${hist.map(x=>`<tr><td>${fecha(x.fecha)}</td><td>${esc(x.periodo||"")}</td><td>${esc(x.nota||"")}</td><td class="num">${(x.emitidas||[]).length}</td><td class="num">${(x.recibidas||[]).length}</td>
+      <td><details><summary class="muted">Ver</summary><div class="muted" style="max-width:340px;white-space:normal">${(x.emitidas||[]).map(nom).map(esc).join(", ")||"Sin emitidas"}${(x.recibidas||[]).length?`<br>Recibidas: ${(x.recibidas||[]).map(id=>{const g=S.gastos.get(id);return esc(g?[g.proveedor,g.numFactura].filter(Boolean).join(" "):id)}).join(", ")}`:""}</div></details>
+      <button class="btn sm ghost" data-acc="env-borrar" data-id="${esc(x.id)}">Deshacer</button></td></tr>`).join("")}</tbody></table></div>`
+    :`<p class="muted" style="margin:0">Todavía no hay envíos registrados.</p>`}</div>`;
+}
+async function registrarEnvio(anio,tq,em,re){
+  const x={id:"e"+Date.now().toString(36),fecha:S.res.env_fecha||hoyISO(),cuando:new Date().toISOString(),periodo:per(),nota:(S.res.env_nota||"").trim(),emitidas:em.map(f=>f.id),recibidas:re.map(g=>g.id)};
+  await S.db.doc("facturacion/envios").set({lista:[...enviosLista(),x]});S.res.env_nota="";toast(`Envío registrado: ${em.length} emitidas y ${re.length} recibidas`);
+}
+async function zipGestoria(anio,tq,soloNuevo){
+  const p=pendientes(anio,tq),em=soloNuevo?p.em:emitidasPer(anio,tq),re=soloNuevo?p.re:recibidasPer(anio,tq);
+  if(!em.length&&!re.length)throw new Error("No hay nada que descargar en ese periodo");
+  await cargarJSZip();const z=new JSZip();
+  S.csvSink=[];let libros;try{if(!S.res.filas)vistaResumen();csvResumen(anio,tq);csvExpedidas(anio,tq);csvRecibidas(anio,tq);csvRebu(anio,tq)}finally{libros=S.csvSink;S.csvSink=null}
+  libros.forEach(l=>z.file("1 - Libros/"+l.nombre,l.texto));
+  let i=0;for(const f of em){toast(`Generando factura ${++i}/${em.length}…`,30000);z.file(`2 - Facturas emitidas/${f.codigo}.pdf`,(await pdfFactura(f)).output("blob"))}
+  const sinArchivo=[];i=0;
+  for(const g of re){const as=g.archivos||[];if(!as.length){sinArchivo.push(`${fecha(g.fecha)} · ${g.proveedor||"Proveedor"} · ${g.numFactura||"s/n"} · ${eur(g.total)}`);continue}
+    for(const a of as){toast(`Descargando recibida ${++i}…`,30000);try{const b=await HUELSAN.bajar("documentos",a.ruta);const ext=(a.nombre.match(/\.[a-z0-9]+$/i)||[".pdf"])[0];z.file("3 - Facturas recibidas/"+nombreEstandar(g,ext,as.indexOf(a)+1),b)}catch(e){sinArchivo.push(`${g.proveedor||""} ${g.numFactura||""}: no se pudo descargar el archivo`)}}}
+  const efectivo=[...S.gastos.values()].filter(g=>g.sinFactura&&enPeriodo(g.fecha,anio,tq)).length;
+  const txt=[`ENVÍO A LA GESTORÍA · ${per()}`,`Preparado el ${fecha(hoyISO())}`,soloNuevo?"Contenido: solo las facturas que no se habían enviado antes (los libros van completos).":"Contenido: todo el periodo.","",
+    `Facturas emitidas incluidas: ${em.length}`,`Facturas recibidas incluidas: ${re.length}`,"",
+    sinArchivo.length?`Facturas recibidas SIN archivo (hay que enviarlas aparte):\n- ${sinArchivo.join("\n- ")}`:"Todas las facturas recibidas tienen archivo.",
+    efectivo?`\nGastos pagados en efectivo sin factura en el periodo: ${efectivo} (no salen en los libros de IVA).`:"","",
+    "Libros: resumen de IVA (modelo 303), expedidas, recibidas y bienes usados (REBU), en CSV (se abren con Excel)."].join("\n");
+  z.file("0 - Leeme (resumen del envio).txt",txt);
+  const a=document.createElement("a");a.href=URL.createObjectURL(await z.generateAsync({type:"blob"}));a.download=`gestoria-${sufijo(anio,tq)}${soloNuevo?"-pendiente":""}-${hoyISO()}.zip`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+  toast("ZIP descargado"+(sinArchivo.length?` · ${sinArchivo.length} recibidas sin archivo (mira el Léeme)`:""),6000);
+  if(await confirmar("¿Lo has enviado ya a la gestoría?",`Si lo marcas, estas ${em.length} facturas emitidas y ${re.length} recibidas pasarán a «enviadas» y la próxima vez podrás descargar solo lo nuevo.\n\nSi aún no lo has enviado, pulsa Cancelar: podrás marcarlo después con «Marcar lo pendiente como enviado».`,"Sí, marcar como enviado"))await registrarEnvio(anio,tq,em,re);
 }
 
 /* ======================================================================
@@ -1109,7 +1164,7 @@ async function guardarEmisor(){
 }
 
 /* otras acciones (clientes, gastos, matrículas, libros, emisor) */
-function accionesOtras(a){
+function accionesOtras(a,b){
   if(a==="cliente-alta")abrirCliente(null,false);
   else if(a==="importar-demandas")importarDemandas().catch(e=>toast(e.message));
   else if(a==="gasto-alta")abrirGasto(null);
@@ -1122,6 +1177,10 @@ function accionesOtras(a){
   else if(a==="csv-resumen")csvResumen(S.res.anio,S.res.tq);
   else if(a==="zip-pdf")zipPDF(S.res.anio,S.res.tq).catch(e=>toast(e.message,6000));
   else if(a==="zip-recibidas")zipRecibidas(S.res.anio,S.res.tq).catch(e=>toast(e.message,6000));
+  else if(a==="zip-gestoria")zipGestoria(S.res.anio,S.res.tq,false).catch(e=>toast(e.message,6000));
+  else if(a==="zip-gestoria-nuevo")zipGestoria(S.res.anio,S.res.tq,true).catch(e=>toast(e.message,6000));
+  else if(a==="env-registrar"){const p=pendientes(S.res.anio,S.res.tq);confirmar("Marcar como enviado",`Se marcarán como enviadas ${p.em.length} facturas emitidas y ${p.re.length} recibidas de ${per()} (fecha ${fecha(S.res.env_fecha||hoyISO())}).`,"Marcar como enviado").then(ok=>ok&&registrarEnvio(S.res.anio,S.res.tq,p.em,p.re)).catch(e=>toast(e.message,6000))}
+  else if(a==="env-borrar"){const id=b&&b.dataset.id;confirmar("Deshacer envío","Esas facturas volverán a figurar como pendientes de enviar.","Deshacer envío").then(async ok=>{if(ok){await S.db.doc("facturacion/envios").set({lista:enviosLista().filter(x=>x.id!==id)});toast("Envío deshecho")}}).catch(e=>toast(e.message,6000))}
   else if(a==="prov-alta")abrirProveedor(null);
   else if(a==="prov-importar")importarProveedores().catch(e=>toast(e.message,6000));
   else if(a==="guardar-emisor")guardarEmisor().catch(e=>toast(e.message,6000));
