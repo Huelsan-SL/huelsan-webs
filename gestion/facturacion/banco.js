@@ -138,7 +138,7 @@ function vistaBanco(){
   const filaMov=m=>{const lst=enls(m);const c=lst.length?[]:candidatos(m).slice(0,3);const multi=lst.length>1,ign=lst.some(e=>e.tipo==="ignorar");
     const sobra=r2(Math.abs(m.importe)-lst.reduce((s,e)=>s+asig(e,m),0));
     const enlTxt=lst.map((e,i)=>`<div>${txtEnlace(e)}${multi||e.importe!=null?` <span class="muted">(${eur(asig(e,m))} de este movimiento)</span>`:""}${e.auto?` <span class="tag">auto</span>`:""}${multi?` <button class="btn sm" data-bk-quitar1="${esc(m.id)}|${i}" title="Quitar solo este enlace">✕</button>`:""}</div>`).join("");
-    return`<tr><td>${fecha(m.fecha)}</td><td>${esc(m.concepto||"—")}<div class="muted">${esc(m.origen||"")}</div></td><td class="num" style="color:${m.importe<0?"var(--bad)":"var(--ok)"}"><b>${eur(m.importe)}</b></td>
+    return`<tr><td>${fecha(m.fecha)}</td><td>${esc(m.concepto||"—")}<div class="muted">${esc(m.origen||"")}</div>${m.comentario?`<div style="color:var(--acc,#1F3A5F);font-size:12.5px;white-space:pre-line">💬 ${esc(m.comentario)}</div>`:""}<button class="btn sm ghost" data-bk-coment="${esc(m.id)}" title="Una nota que sale en el listado que se envía a la gestoría">${m.comentario?"Editar comentario":"+ Comentario para la gestoría"}</button></td><td class="num" style="color:${m.importe<0?"var(--bad)":"var(--ok)"}"><b>${eur(m.importe)}</b></td>
       <td>${lst.length?`${enlTxt}${!ign&&sobra>0.02?`<div class="muted">Sin asignar: ${eur(sobra)}</div>`:""}<span class="row"><button class="btn sm" data-bk-quitar="${esc(m.id)}">${multi?"Desenlazar todo":"Desenlazar"}</button>${ign?"":`<button class="btn sm" data-bk-mas="${esc(m.id)}" title="Este movimiento paga también otra factura o gasto">+ Otra factura</button>`}</span>`
       :`<div style="display:grid;gap:4px">${c.map(x=>`<button class="btn sm" data-bk-enlazar="${esc(m.id)}|${x.tipo}|${esc(x.id)}" style="justify-content:flex-start;white-space:normal;text-align:left">Enlazar: ${esc(x.txt)}</button>`).join("")}
         <span class="row">${m.importe<0?`<button class="btn sm primary" data-bk-gasto="${esc(m.id)}">Crear gasto con su factura</button>`:""}<button class="btn sm" data-bk-elegir="${esc(m.id)}">Elegir…</button><button class="btn sm" data-bk-ignorar="${esc(m.id)}">No necesita factura</button></span></div>`}</td></tr>`};
@@ -170,6 +170,7 @@ document.addEventListener("click",async e=>{if(S.tab!=="banco")return;const t=e.
     const q1=t.closest("[data-bk-quitar1]");if(q1){const[id,ix]=q1.dataset.bkQuitar1.split("|");await quitarUno(id,+ix);toast("Enlace quitado");return}
     const ms=t.closest("[data-bk-mas]");if(ms){await elegirManual(ms.dataset.bkMas,true);return}
     const qu=t.closest("[data-bk-quitar]");if(qu){await enlazar(qu.dataset.bkQuitar,null);toast("Desenlazado");return}
+    const cm=t.closest("[data-bk-coment]");if(cm){const id=cm.dataset.bkComent,m=B.movs.get(id);if(!m)return;const txt=await pedirComentario(m.comentario||"");if(txt!=null){await guardarComentario(id,txt);toast(txt?"Comentario guardado":"Comentario quitado")}return}
     const ig=t.closest("[data-bk-ignorar]");if(ig){const m=await pedirMotivo();if(m)await enlazar(ig.dataset.bkIgnorar,{tipo:"ignorar",motivo:m});return}
     const el=t.closest("[data-bk-elegir]");if(el){await elegirManual(el.dataset.bkElegir);return}
     const cg=t.closest("[data-bk-gasto]");if(cg){crearGasto(cg.dataset.bkGasto);return}
@@ -178,6 +179,10 @@ document.addEventListener("click",async e=>{if(S.tab!=="banco")return;const t=e.
     else if(b.dataset.bk==="vaciar"){if(!confirm(`¿Borrar los ${B.movs.size} movimientos importados y sus enlaces? Los gastos y las facturas no se tocan.`))return;let i=0;for(const id of [...B.movs.keys()]){toast(`Borrando… ${++i}/${B.movs.size}`,20000);await S.db.doc("banco/"+id).delete()}toast("Movimientos borrados")}
   }catch(err){toast(err.message||String(err),6000)}
 });
+async function guardarComentario(id,txt){const m=B.movs.get(id);if(!m)return;const d={...m};delete d.id;if(txt)d.comentario=txt;else delete d.comentario;await S.db.doc("banco/"+id).set(d);B.movs.set(id,{...d,id})}
+function pedirComentario(actual){return new Promise(res=>{const d=$("#dlg-confirm"),f=$("#f-confirm");
+  f.innerHTML=`<h2>Comentario para la gestoría</h2><p class="muted" style="margin:0">Sale en el listado de banco que se envía a la gestoría (por ejemplo: «pago a cuenta del IS», «préstamo de socios», «devolución de la fianza»).</p><label>Comentario<textarea id="bk-coment" rows="3" maxlength="400">${esc(actual)}</textarea></label><div class="row" style="justify-content:flex-end"><button class="btn" value="no">Cancelar</button><button class="btn primary" value="si">Guardar</button></div>`;
+  d.returnValue="";d.showModal();setTimeout(()=>{const x=$("#bk-coment");x&&x.focus()},50);d.onclose=()=>{res(d.returnValue==="si"?$("#bk-coment").value.trim():null)}})}
 function pedirMotivo(){return new Promise(res=>{const d=$("#dlg-confirm"),f=$("#f-confirm");
   f.innerHTML=`<h2>¿Por qué no necesita factura?</h2><label>Motivo<select id="bk-motivo">${MOTIVOS.map(m=>`<option>${m}</option>`).join("")}</select></label><label>Nota (opcional)<input id="bk-nota"></label><div class="row" style="justify-content:flex-end"><button class="btn" value="no">Cancelar</button><button class="btn primary" value="si">Guardar</button></div>`;
   d.returnValue="";d.showModal();d.onclose=()=>{const m=$("#bk-motivo").value,n=$("#bk-nota").value.trim();res(d.returnValue==="si"?m+(n?" · "+n:""):null)}})}
@@ -212,5 +217,5 @@ function crearGasto(id){const m=B.movs.get(id);if(!m)return;
     for(let i=0;i<20;i++){const nuevo=[...S.gastos.keys()].find(k=>!antes.has(k));if(nuevo){await enlazar(id,{tipo:"gasto",id:nuevo});toast("Gasto creado y enlazado con el movimiento");return}await new Promise(r=>setTimeout(r,500))}},400);
 }
 const cubiertoFactura=id=>cubierto(enlazados().f,id);
-window.HuelsanBanco={leerN43,leerTabla,leerCSV,candidatos,cubiertoFactura};
+window.HuelsanBanco={leerN43,leerTabla,leerCSV,candidatos,cubiertoFactura,movimientos:()=>[...B.movs.values()],enls,asig};
 })();
