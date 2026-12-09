@@ -614,7 +614,7 @@ function ampliarFicha(){
       <label>Válida hasta (opcional)<input type="date" data-e="ofertaHasta" data-kind="text" value="${esc(String(l.ofertaHasta||"").slice(0,10))}"></label>
       <div class="muted wide" style="font-size:12px">En la web sale la etiqueta «${esc(nombreOferta(l))}», el precio normal tachado y lo que se ahorra. Con fecha de fin, la oferta se quita sola y el precio vuelve al normal; sin fecha, sigue hasta que la quites.</div>`:""}</div>`:""}
     <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted)">Texto de venta <span style="font-weight:400">(sale en la ficha del coche, debajo de las fotos)</span>
-      <textarea id="xw-texto" data-e="textoVenta" data-kind="text" rows="4" maxlength="1500" placeholder="Ej.: Único propietario, libro de revisiones al día y neumáticos nuevos. Garantía de 12 meses.">${esc(l.textoVenta??"")}</textarea></label>
+      <textarea id="xw-texto" data-e="textoVenta" data-kind="text" rows="12" maxlength="2500" placeholder="Ej.: Único propietario, libro de revisiones al día y neumáticos nuevos. Garantía de 12 meses.">${esc(l.textoVenta??"")}</textarea></label>
     <div class="row">${anun?`<button class="btn sm" id="xw-anuncio">Usar el texto del anuncio</button>`:""}${S.sample?`<button class="btn sm" id="xw-ia" ${X.iaOcupada?"disabled":""}>${X.iaOcupada?"Redactando…":"Redactar con IA"}</button>`:""}</div>
     <div style="display:grid;gap:6px"><div class="row" style="justify-content:space-between"><b style="font-size:13px">Fotos en la web: ${nWeb||"ninguna"}</b><span class="muted" style="font-size:12px">Toca una foto para ponerla o quitarla · la nº 1 es la principal</span></div>
       ${fotos.length?`<div class="xfotos">${fotos.map(f=>`<button type="button" class="xfoto ${f.web?"on":""} ${X.fotoOcupada.has(l.id+"|"+f.clave)?"busy":""}" data-xfoto="${esc(f.clave)}" aria-pressed="${f.web?"true":"false"}" aria-label="${f.web?"Quitar de la web":"Poner en la web"} (${esc(f.origen)})"><img src="${esc(f.src)}" alt="" loading="lazy">${f.web?`<span class="n">${f.n}</span>`:""}<span class="ck">${f.web?"✓":""}</span>${f.web&&f.mat!=null?`<span class="mat ${f.mat?"ok":""}">${f.mat?"Matrícula tapada":"Revisa la matrícula"}</span>`:""}<span class="src">${esc(f.origen)}</span>${f.web&&f.n>1?`<span class="pri" data-xprincipal="${esc(f.web)}">Principal</span>`:""}</button>`).join("")}</div>`
@@ -801,9 +801,47 @@ window.HUELSAN_DETECTAR_PLACA=detectarPlaca;
 /* texto de venta con IA (misma función de estimaciones: Gemini en Supabase) */
 async function redactarIA(l){if(!S.sample||X.iaOcupada)return;X.iaOcupada=true;renderDrawer();
   const datos={marca:l.marca,modelo:l.modelo,version:l.derivado,anio:l.anio,km:l.km,combustible:l.combustible,cv:l.cv,cambio:l.cambio||(esAuto(l)?"Automático":null),color:l.color,plazas:l.plazas,duenos:l.duenos,libroMantenimiento:l.libro,equipamiento:String(l.equipamiento||"").slice(0,800),notasInternas:String(l.notas||"").slice(0,400),garantia:"12 meses"};
-  const prompt=`Eres el vendedor de Huelsan Automoción, compraventa de coches de ocasión. Escribe el texto de venta para la ficha de este coche en nuestra web, en español de España: 3-5 frases, tono cercano y profesional, sin exagerar ni inventar nada que no esté en los datos, destacando lo que más valora un comprador (estado, mantenimiento, equipamiento útil, consumo, garantía). Sin emojis, sin precio, sin mencionar subastas ni BCA, sin matrícula. Datos: ${JSON.stringify(datos)}. Responde solo con JSON: {"texto":"..."}`;
+  const prompt=`Eres el vendedor de Huelsan Automoción, compraventa de coches de ocasión. Escribe el ANUNCIO de este coche para nuestra web, en español de España, en el estilo de los anuncios de hoy: claro, escaneable, con emojis y frases muy cortas. Texto plano (sin asteriscos, sin markdown, sin #), con líneas en blanco entre bloques.
+
+ESTRUCTURA (omite cualquier bloque para el que no haya datos; no rellenes con generalidades):
+1) TÍTULO en mayúsculas, empieza con 🚘: MARCA MODELO VERSIÓN – AÑO – y 1-2 reclamos reales (p. ej. AUTOMÁTICO – TECHO SOLAR – ITV EN VIGOR – MANTENIMIENTO AL DÍA).
+2) LÍNEA DE DATOS con barras, solo los datos que existan: 📍 270.000 km | ⛽ Diésel | ⚙️ Automático DSG6 | 🐎 140 CV | 🎨 Negro | 💺 5 plazas. Kilómetros con punto de millares.
+3) UNA frase de presentación (máx. 25 palabras): para quién es el coche y su mejor virtud.
+4) 🔧 MANTENIMIENTO (solo si las notas o datos mencionan trabajos, ITV, revisiones, neumáticos o batería): lista corta, una línea por elemento.
+5) ✅ PUNTOS DESTACADOS o 🚘 EQUIPAMIENTO: lista de 5-8 elementos, cada uno de 2-6 palabras, empezando por ✅. Lo más útil primero (cambio, climatizador, navegador, sensores, ISOFIX, maletero, consumo…). Sin repetir lo ya dicho.
+6) 📝 DETALLES (solo si las notas mencionan defectos o daños): dilos con honestidad y brevedad, es parte de nuestra transparencia.
+7) 🛡️ Garantía de 12 meses incluida.
+8) Cierre: 📩 Pide más información, fotos o una visita sin compromiso. · ¡Mejor verlo y probarlo!
+
+REGLAS: máximo 1.400 caracteres en total. No inventes nada que no esté en los datos. No pongas precio, matrícula, bastidor, subastas, BCA, márgenes ni lo que costó comprarlo; ignora esos temas si aparecen en las notas. No uses teléfonos ni correos. Evita frases hechas vacías («coche único», «oportunidad», «sin duda»); mejor un dato concreto.
+
+Ejemplo del estilo (otro coche; no copies sus datos):
+🚘 SEAT ALTEA XL 2.0 TDI 140 CV DSG6 – 2007 – ITV HASTA 2027
+
+📍 270.000 km | ⛽ Diésel | ⚙️ Automático DSG6 | 🐎 140 CV
+
+Amplio, cómodo y práctico: ideal para familias y viajes largos.
+
+🔧 MANTENIMIENTO RECIÉN HECHO
+✅ Distribución y bomba de agua nuevas
+✅ Aceite y filtros nuevos
+✅ Mantenimiento de la caja DSG
+✅ Revisión completa en mayo de 2026
+
+✅ PUNTOS DESTACADOS
+✅ ISOFIX en las dos plazas traseras
+✅ Maletero muy amplio
+✅ Consumo real 5,5-6,5 l/100 km
+
+📝 DETALLES
+Techo interior despegado (tapizarlo, unos 150 €).
+
+🛡️ Garantía de 12 meses incluida.
+📩 Pide más información, fotos o una visita sin compromiso. ¡Mejor verlo y probarlo!
+
+Datos del coche: ${JSON.stringify(datos)}. Responde solo con JSON: {"texto":"..."} (los saltos de línea dentro del texto como \\n).`;
   try{const r=await S.sample.json(prompt,{modelTier:"default"});const tx=r&&(r.texto||r.text);if(!tx)throw new Error("Respuesta vacía");
-    await saveLot(l.id,{textoVenta:String(tx).trim().slice(0,1500)});toast("Texto redactado: revísalo antes de publicarlo")}
+    await saveLot(l.id,{textoVenta:String(tx).replace(/\*\*/g,"").replace(/\n{3,}/g,"\n\n").trim().slice(0,2500)});toast("Texto redactado: revísalo antes de publicarlo")}
   catch(err){toast("No se ha podido redactar: "+(err.message||err))}
   finally{X.iaOcupada=false;renderDrawer()}}
 

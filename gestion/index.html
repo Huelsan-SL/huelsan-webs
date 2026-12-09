@@ -1426,6 +1426,9 @@ function aplicarFiltros(t){if(t&&!t.closest("aside.filters")){S.f=JSON.parse(JSO
   const p=fPend(),fp=$("#fpend");if(fp)fp.textContent=p?"Hay cambios en los filtros sin aplicar":"";
   document.querySelectorAll("[data-faplicar]").forEach(b=>b.classList.toggle("primary",p))}
 document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.dataset&&e.target.dataset.f&&e.target.closest("aside.filters")){e.preventDefault();aplicarYa()}});
+/* Un campo de fecha avisa de cambio en cuanto el año tiene un dígito (0002…): no se guarda ni se repinta hasta que el año es razonable (1900-2199) */
+document.addEventListener("input",e=>{const t=e.target;if(t&&t.type==="date"&&t.value&&!/^(19|20|21)\d\d-/.test(t.value))e.stopImmediatePropagation()},true);
+document.addEventListener("change",e=>{const t=e.target;if(t&&t.type==="date"&&t.value&&!/^(19|20|21)\d\d-/.test(t.value))e.stopImmediatePropagation()},true);
 document.addEventListener("input",e=>{const t=e.target;
   if(t.dataset.f){draftF()[t.dataset.f]=t.value;aplicarFiltros(t)}
   if(t.dataset.h){S.histQ=t.value;S.histLimit=300;clearTimeout(inT);inT=setTimeout(render,250)}

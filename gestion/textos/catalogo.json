@@ -817,7 +817,7 @@
   "campos": [
    {
     "clave": "coches.vendido",
-    "etiqueta": "Texto en lugar del precio de un vendido",
+    "etiqueta": "Texto en lugar del precio de un vendido (si no hay precio de venta)",
     "defecto": "Vendido",
     "largo": false
    },
