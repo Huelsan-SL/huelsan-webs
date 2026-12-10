@@ -16,12 +16,11 @@
   };
   const sleep = ms => new Promise(res => setTimeout(res, ms));
 
+  // Sesión del portal nuevo (www.bca.com/sales): si hay usuario, la API devuelve su ficha; si no, redirige al login (no es JSON)
   async function sesionIniciada() {
-    const cal = await fetch(location.origin + "/buyer/facetedSearch/GetSaleCalendarViewModel?page=1&bq=salecountry_exact:ES&cultureCode=es", { method: "POST", credentials: "include" }).then(x => x.json());
-    const sale = (cal.SaleCalendarViewModel || []).flatMap(g => g.Values)[0];
-    if (!sale) return true; // sin subastas: no hay forma de saberlo, seguimos
-    const v = await fetch(location.origin + "/buyer/facetedsearch/GetViewModel?bq=saleid_exact:" + sale.SaleId + "&saleHeader=true&cultureCode=es&sort=LotNumber&page=1", { method: "POST", credentials: "include" }).then(x => x.json());
-    return !v.IsUserAnonymous;
+    const r = await fetch("https://www.bca.com/sales/api/traderUser/", { credentials: "include" });
+    if (!r.ok) return false;
+    const j = await r.json(); return !!(j && j.Id);
   }
 
   try {

@@ -5,21 +5,21 @@ window.__huelsan = (() => {
   const CIUDADES_DEF = ["Madrid", "Sevilla", "Alicante", "Barcelona"];
   const ES_ONLINE = s => /online|multicentro|internet/i.test(String(s || ""));
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  // BCA codifica las fechas /Date(ms)/ con una hora de más respecto a la hora real de Madrid
-  const ms = x => { const m = x && String(x).match(/\/Date\((-?\d+)\)\//); return m && +m[1] > 0 ? new Date(+m[1] - 3600000).toISOString() : null; };
-  // "09/10/2026 9:00:00" viene en hora UTC
-  const utcStr = s => { const m = String(s || "").match(/(\d{2})\/(\d{2})\/(\d{4}) (\d{1,2}):(\d{2})/); return m ? new Date(Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5])).toISOString() : null; };
-  // "Final: 09/10 11:00" / "Comienzo: 07/10 10:00" en hora de Madrid
-  const madStr = (s, ref) => { const m = String(s || "").match(/(\d{2})\/(\d{2}) (\d{2}):(\d{2})/); if (!m) return null; const y = ref ? new Date(ref).getFullYear() : new Date().getFullYear(); return new Date(y, +m[2] - 1, +m[1], +m[3], +m[4]).toISOString(); };
+  // El portal nuevo (www.bca.com/sales) da las fechas sin zona y en UTC: "2026-12-10T13:00:00" = 14:00 en Madrid
+  const utc = x => { if (!x) return null; const t = String(x); const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(t) ? t : t + "Z"); return isNaN(d) ? null : d.toISOString(); };
+  const fmtMad = new Intl.DateTimeFormat("es-ES", { timeZone: "Europe/Madrid", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
+  const madHM = iso => { if (!iso) return null; const p = Object.fromEntries(fmtMad.formatToParts(new Date(iso)).map(x => [x.type, x.value])); return p.day + "/" + p.month + " " + (p.hour === "24" ? "00" : p.hour) + ":" + p.minute; };
+  const bonita = s => String(s || "").trim().replace(/[^\s-]+/g, w => (w.length <= 3 && !/^kia$/i.test(w)) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1).toLowerCase());
+  const J = async path => { const r = await fetch(path); if (!r.ok) throw new Error("BCA respondió " + r.status + " en " + path.split("?")[0]); const t = await r.text(); try { return JSON.parse(t); } catch (e) { throw new Error("BCA no devolvió datos (¿sesión cerrada?) en " + path.split("?")[0]); } };
   const zona = u => { if (!u) return null; let z = String(u).split(/[;,]/)[0].trim(); if (/^bca\s/i.test(z)) z = "BCA " + z.slice(4).replace(/\b\w/g, c => c.toUpperCase()); return z || null; };
-  const normFuel = s => { s = String(s || "").toLowerCase(); if (/enchuf|plug|phev/.test(s)) return "Híbrido enchufable"; if (/bev|100% el|^el[eé]ctr|^electric/.test(s)) return "Eléctrico"; if (/h[ií]brid|hev|mhev/.test(s)) return "Híbrido"; if (/bifuel|glp|gnc|lpg|cng/.test(s)) return "GLP/GNC"; if (/di[eé]sel/.test(s)) return "Diésel"; if (/gasol|petrol/.test(s)) return "Gasolina"; return s ? s[0].toUpperCase() + s.slice(1) : null; };
+  const normFuel = s => { s = String(s || "").toLowerCase(); if (/enchuf|plug|phev/.test(s)) return "Híbrido enchufable"; if (/h[ií]brid|hev|mhev/.test(s)) return "Híbrido"; if (/bev|100% el|el[eé]ctric|electric/.test(s)) return "Eléctrico"; if (/bifuel|bicombustible|glp|gnc|lpg|cng/.test(s)) return "GLP/GNC"; if (/di[eé]sel/.test(s)) return "Diésel"; if (/gasol|petrol/.test(s)) return "Gasolina"; return s ? s[0].toUpperCase() + s.slice(1) : null; };
   const VAN_RE = /^(?:\S+\s+)?(berlingo|partner|rifter|kangoo|express|caddy|combo|dobl[oó]|fiorino|citan|townstar|transit|tourneo|jumpy|jumper|expert|boxer|scudo|ducato|proace|vito|sprinter|trafic|master|vivaro|movano|transporter|crafter|spacetourer|traveller|daily|nv200|primastar|talento|deliver|dokker|nemo|bipper|qubo|inca|zafira life|e-?nv200|e-?berlingo|e-?partner|e-?expert|e-?jumpy|e-?transit)\b/i;
   const tipoOf = (carr, txt, plazas, tv, modelo) => { const c = (carr || "").toLowerCase(), m = (txt || "").toLowerCase();
     if (VAN_RE.test(String(modelo || "").trim()) && !/grand c4|\bc4\b|chasis|cami[oó]n/i.test(String(modelo || "") + " " + c)) return "Furgoneta";
-    if (/van|furg|comercial|chasis|cami/.test(c) || /lcv|van/i.test(tv || "")) return "Comercial";
+    if (/van|furg|comercial|chasis|cami|pick/.test(c) || /lcv|van/i.test(tv || "")) return "Comercial";
     if (/4x4|4motion|quattro|xdrive|4wd|awd|allgrip|4matic/.test(m)) return "4x4";
     if (/todoterreno|suv|crossover/.test(c + " " + m)) return "SUV";
-    if (/familiar|break|estate|touring|ranchera/.test(c)) return "Familiar";
+    if (/familiar|break|estate|station|touring|ranchera/.test(c)) return "Familiar";
     if (/cabrio|descapot|roadster|convertible/.test(c)) return "Descapotable";
     if (/coup[eé]|deportiv/.test(c)) return "Deportivo";
     if (/monovol|mpv/.test(c) || (+plazas >= 7)) return "Monovolumen";
@@ -40,49 +40,63 @@ window.__huelsan = (() => {
     const bm = await createImageBitmap(await r.blob()); const W = 220, H = Math.round(bm.height * W / bm.width);
     const c = document.createElement("canvas"); c.width = W; c.height = H; c.getContext("2d").drawImage(bm, 0, 0, W, H); return c.toDataURL("image/jpeg", 0.55);
   }
+  // Subastas abiertas y próximas del portal nuevo (www.bca.com/sales)
+  async function subastasBCA() {
+    const out = new Map();
+    for (const q of ["live", "upcoming"]) { const j = await J("/sales/api/auction/" + q); for (const a of (j.Auctions || [])) if (!out.has(a.Id)) out.set(a.Id, a); }
+    return [...out.values()];
+  }
+  // Todos los lotes de una subasta (hasta 200 por página)
+  async function lotesDeSubasta(id, cerrados) {
+    // Ojo: con pageSize alto la API repite la página 1 en las siguientes; se corta al llegar al total y se descartan repetidos
+    const res = [], vistos = new Set();
+    for (let p = 1; p <= 40; p++) {
+      const r = await J("/sales/api/vehicle/all?sorting=LotNoFirst&auctionId=" + id + "&pageSize=200&includeClosedLots=" + (cerrados ? "true" : "false") + "&currentPage=" + p);
+      const nuevos = (r.Items || []).filter(v => !vistos.has(v.LotId)); nuevos.forEach(v => vistos.add(v.LotId)); res.push(...nuevos);
+      if (!nuevos.length || res.length >= (r.TotalRecords || 0)) break;
+    }
+    return res;
+  }
+  // El campo «tipo de carrocería» de BCA viene con nombres engañosos (a un Audi Q7 le pone «Furgoneta techo alto»): se interpreta junto con la clase de vehículo
+  const carroceriaDe = (clase, b) => { b = String(b || "");
+    if (clase === "Cross Country Vehicle") return /convertible/i.test(b) ? "Convertible" : /^suv$/i.test(b) ? "SUV" : "Todoterreno";
+    if (/furg[oó]n(?!eta)/i.test(b)) return "Furgón";
+    if (/doble cabina|pick/i.test(b)) return "Pick-up";
+    if (/furgoneta/i.test(b)) return clase === "Light Commercial Vehicle" ? "Furgoneta" : (/techo alto/i.test(b) ? null : "Monovolumen");
+    if (/sedan/i.test(b)) return "Berlina"; if (/station/i.test(b)) return "Familiar";
+    if (/^(otro|other|turismo|)$/i.test(b)) return null;
+    return b; };
+  // "Etiqueta: valor" de la lista de equipamiento → mapa en minúsculas
+  const accMap = acc => { const m = {}; for (const a of (acc || [])) { const d = String(a.Description || ""); const i = d.indexOf(":"); if (i > 0) { const k = d.slice(0, i).trim().toLowerCase(); if (!(k in m)) m[k] = d.slice(i + 1).trim(); } } return m; };
+  const PROC = { lease: "Renting", fleet: "Flota", "daily rental": "Rent a car", dealer: "Concesionario", private: "Particular", finance: "Financiera" };
+  const MEC = [[/buen estado/i, "A"], [/leves?/i, "B"], [/moderad/i, "C"], [/considerabl/i, "D"], [/important|graves?/i, "E"]];
   async function run(opts = {}) {
     const ciudades = (opts.ciudades || CIUDADES_DEF).map(s => s.toLowerCase()); const dias = opts.dias || 7;
     const H = window.__H = { inicio: new Date().toISOString(), estado: "calendario", sesion: null, subastas: [], lotes: [], minis: {} };
     const limite = Date.now() + dias * 86400000;
-    let cal = [];
-    for (let p = 1; p <= 30; p++) {
-      const r = await fetch("/buyer/facetedSearch/GetSaleCalendarViewModel?page=" + p + "&bq=salecountry_exact:ES&cultureCode=es", { method: "POST" }).then(r => r.json());
-      const v = r.SaleCalendarViewModel.flatMap(g => g.Values); if (!v.length) break; cal = cal.concat(v); if (v.length < 10) break;
-    }
-    const sales = cal.filter(x => { const on = ES_ONLINE(x.SaleLocation); if (on && opts.online === false) return false; if (!on && !ciudades.includes(String(x.SaleLocation || "").toLowerCase())) return false;
-      // Presencial: el día de la subasta dentro del plazo. Online: que cierre dentro del plazo.
-      const ref = on ? madStr(x.SaleDateDescription) || ms(x.SaleEndDate) : (() => { const d = String(x.SaleDate || "").split(" "); return d.length === 3 ? new Date(+d[2], +d[1] - 1, +d[0]).toISOString() : null; })();
-      return !ref || new Date(ref).getTime() <= limite; });
-    for (const x of sales) { const on = ES_ONLINE(x.SaleLocation);
-      H.subastas.push({ id: "bca-" + x.SaleId, saleId: x.SaleId, portal: "BCA", nombre: x.SaleName.trim(), ubicacion: x.SaleLocation, online: on, tipo: x.SaleType || null,
-        canal: on ? "Online" : "Subasta Física & Live Online", comienzo: x.SaleDateDescription, lotes: x.LotCount }); }
+    // Sesión: en el portal nuevo, sin sesión las llamadas de datos no devuelven JSON o no traen usuario
+    try { const u = await J("/sales/api/traderUser/"); H.sesion = u && u.Id ? "iniciada" : "anonima"; } catch (e) { H.sesion = "anonima"; }
+    if (H.sesion === "anonima") return resumen();
+    const cal = await subastasBCA();
+    const sales = cal.filter(x => { const on = ES_ONLINE(x.SalesLocation) || x.AuctionType === "OpenBid"; if (on && opts.online === false) return false; if (!on && !ciudades.includes(String(x.SalesLocation || "").toLowerCase())) return false;
+      const ref = utc(on ? x.EndDateTime : x.StartDateTime); return !ref || new Date(ref).getTime() <= limite; });
+    for (const x of sales) { const on = ES_ONLINE(x.SalesLocation) || x.AuctionType === "OpenBid"; const ini = utc(x.StartDateTime), fin = utc(x.EndDateTime);
+      H.subastas.push({ id: "bca-" + x.Id, saleId: x.Id, portal: "BCA", nombre: String(x.Name || "").trim(), ubicacion: x.SalesLocation, online: on, tipo: x.SalesChannel || null,
+        canal: on ? "Online" : "Subasta Física & Live Online", comienzo: on ? "Final: " + madHM(fin) : "Comienzo: " + madHM(ini), lotes: x.NumberOfVehicles, inicio: ini, fin }); }
     H.estado = "lotes";
     const raw = [];
-    for (const s of H.subastas) {
-      for (let p = 1; p <= 20; p++) {
-        const r = await fetch("/buyer/facetedsearch/GetViewModel?bq=saleid_exact:" + s.saleId + "&saleHeader=true&cultureCode=es&sort=LotNumber&page=" + p, { method: "POST" }).then(r => r.json());
-        if (p === 1) H.sesion = r.IsUserAnonymous ? "anonima" : "iniciada";
-        const vr = r.VehicleResults || []; if (!vr.length) break;
-        for (const v of vr) raw.push({ v, s });
-        if (vr.length < 50) break;
-      }
-      const first = raw.find(x => x.s === s);
-      if (first) { s.inicio = ms(first.v.SaleStartDate); s.fin = utcStr(first.v.SaleEndDateString) || ms(first.v.SaleEndDate); if (s.online && first.v.SaleHostBrand === "BuyerGateway" && !(+first.v.BidIncrement > 0)) s.canal = "Online · oferta en sobre cerrado"; }
-      if (s.online) { const f = madStr(s.comienzo, s.inicio || s.fin); if (f) s.fin = f; }
-      else { const c = madStr(s.comienzo, s.inicio); if (c) s.inicio = c; }
-    }
+    for (const s of H.subastas) { for (const v of await lotesDeSubasta(s.saleId, false)) raw.push({ v, s }); await sleep(100); }
     H.estado = "fichas"; H.total = raw.length; H.hechas = 0;
     await pool(raw, 5, async it => {
-      const v = it.v; it.key = v.LotId && v.LotId !== "0" ? v.LotId : v.VehicleId;
-      it.url = v.LotId && v.LotId !== "0" ? "https://es.bca-europe.com/Lot?id=" + v.LotId : (v.ViewLotUrl || "https://es.bca-europe.com/Lot?id=" + v.VehicleId + "&SourceSystem=BuyerGateway");
-      const h = await fetch(it.url.replace("https://es.bca-europe.com", "")).then(r => r.text()); const d = new DOMParser().parseFromString(h, "text/html");
-      const kv = {}; d.querySelectorAll("tr").forEach(tr => { const td = [...tr.querySelectorAll("td,th")].map(x => x.textContent.replace(/\s+/g, " ").trim()); for (let k = 0; k + 1 < td.length; k += 2) if (td[k] && td[k].length < 60 && !(td[k] in kv)) kv[td[k]] = td[k + 1]; });
-      const body = d.body.textContent.replace(/\s+/g, " "); const ci = body.indexOf("Comentarios");
-      it.kv = kv; it.coment = ci >= 0 ? body.slice(ci + 11, ci + 711).split(/ Interior | Infoentretenimiento | Motor & Tecnolog| Exterior | Información adicional /)[0].trim() : null;
-      it.fotoIds = [...new Set([...h.matchAll(/DocType=VehicleImage&(?:amp;)?docId=(\d+)/g)].map(m => m[1]))];
+      const v = it.v; it.key = String(v.LotId); it.aid = it.s.saleId;
+      it.url = "https://www.bca.com/sales/#LotDetails/?AuctionId=" + it.aid + "&VehicleId=" + v.Id;
+      const [det, im] = await Promise.all([
+        J("/sales/api/lot?AuctionId=" + it.aid + "&VehicleId=" + v.Id),
+        J("/sales/api/vehiclemedia/images/" + v.Id).catch(() => ({ Images: [] }))]);
+      it.d = det.Vehicle || {};
+      it.fotoIds = [...new Set((im.Images || []).map(u => (String(u).match(/docId=(\d+)/) || [])[1]).filter(Boolean))];
       if (opts.fotos !== false) {
-        const src = it.fotoIds.length ? "https://www1.bcaimage.com/Document?DocType=VehicleImage&docId=" + it.fotoIds[0] + "&width=320"
-          : (v.ImageUrl ? "https:" + v.ImageUrl.replace(/^https?:/, "").replace(/width=\d+/, "width=320") : null);
+        const src = it.fotoIds.length ? "https://www1.bcaimage.com/Document?DocType=VehicleImage&docId=" + it.fotoIds[0] + "&width=320" : (v.MainImageUrl || null);
         if (src) { try { it.thumb = await thumb(src); } catch (e) { } }
       }
       H.hechas++;
@@ -90,31 +104,39 @@ window.__huelsan = (() => {
     H.estado = "montando";
     const porSubasta = {};
     for (const it of raw) {
-      const v = it.v, s = it.s, kv = it.kv || {}; const com = (it.coment || "").split(">>>")[0].trim(); const lc = com.toLowerCase();
-      const fm = v.RegistrationDate && +String(v.RegistrationDate).slice(0, 4) >= 1950 ? v.RegistrationDate.slice(0, 10) + "T00:00:00.000Z" : null;
-      const av = /no arranca|aver[ií]a|motor (roto|gripado|da[ñn]ado)|caja de cambios|junta de culata|embrague|testigo motor|fallo motor|turbo|no funciona|ruido (motor|cadena|caja)|p[eé]rdida de aceite/.test(lc) || /aver[ií]a|mechanical fault/i.test(s.nombre + " " + (s.tipo || "")) ? true : null;
+      const v = it.v, d = it.d || {}, s = it.s, kv = accMap(d.Accessories); const com = String(d.Comments || v.Comments || "").split(">>>")[0].trim(); const lc = com.toLowerCase();
+      const fi = d.Firstuse || v.Firstuse; const fm = fi && +String(fi).slice(0, 4) >= 1950 ? String(fi).slice(0, 10) + "T00:00:00.000Z" : null;
+      const av = /no arranca|aver[ií]a|motor (roto|gripado|da[ñn]ado)|caja de cambios|junta de culata|embrague|testigo motor|fallo motor|turbo|no funciona|ruido (motor|cadena|caja)|p[eé]rdida de aceite/.test(lc) || /non runner|not moveable/i.test(kv["vehicle condition"] || "") || null;
       const ac = /siniestr|accidente|airbag(s)? (disparad|saltad|abiert)|estructural|golpe (fuerte|importante|frontal|lateral)/.test(lc) ? true : null;
       const mk = /millas|kil[oó]metros? no (garantizad|reales)|cuentakil[oó]metros (cambiad|sustituid)|km no reales/.test(lc) ? true : null;
-      const plz = +(kv["Plazas"]) || null; const cc = +(kv["Motor (CC)"]) || null; const ivaS = (kv["Tipo IVA"] || v.VatType || "");
-      const own = kv["Nº de Propietarios"];
-      const id = "bca-" + it.key;
-      const ubV = kv["Ubicación"] || v.VehicleLocation || null;
-      porSubasta[s.id] = (porSubasta[s.id] || 0) + 1; const pack = "m-" + s.saleId.slice(0, 8) + "-" + Math.floor((porSubasta[s.id] - 1) / 20);
+      const plz = +(d.NrOfSeats || v.NrOfSeats) || null; const cc = +(d.EngineSizeCC || d.CylinderCapacity || v.EngineSizeCC) || null;
+      const carrOk = carroceriaDe(v.VehicleKind, d.BodyType || v.BodyType);
+      const own = d.NrOfPreviousOwners; const id = "bca-" + it.key;
+      const ubV = String(d.VehicleAddressFormatted || "").split(/<br\s*\/?>/i)[0].replace(/<[^>]*>/g, "").trim() || null;
+      porSubasta[s.id] = (porSubasta[s.id] || 0) + 1; const pack = "m-" + String(s.saleId) + "-" + Math.floor((porSubasta[s.id] - 1) / 20);
       if (it.thumb) { (H.minis[pack] = H.minis[pack] || {})[id] = it.thumb; }
-      const sinPujas = !(+v.NumberOfBids > 0);
+      const marca = bonita(d.Make || String(v.MakeAndModel || "").split(" ")[0]); let modelo = String(d.Model || "").trim() || String(v.MakeAndModel || "").replace(/^\S+\s*/, "").trim();
+      const tipoV = String(d.Type || v.CarType || "").trim(); const kw = (tipoV.match(/(\d{2,3})\s*kw/i) || [])[1];
+      const cv = +(d.HorsePower || v.HorsePower) || (kw ? Math.round(+kw * 1.36) : null);
+      const puja = pos(v.CurrentHighestBid); const inc = (v.BidIncrements && v.BidIncrements[0] && +v.BidIncrements[0].Increment) || null; const sinPujas = !puja;
+      const ivaS = String(d.VatType || ""); const cos = (String(d.CosmeticVehicleGrading || "").match(/^\d/) || [])[0];
+      const mec = MEC.find(([re]) => re.test(String(d.MechanicalVehicleGrading || ""))); const src = (kv["vehicle source"] || "").toLowerCase();
+      const serv = kv["service history present"] || ""; const uso = kv["usage"] || "";
+      const informes = (d.Reports || []).map(r => ({ titulo: r.Title, url: r.Url })).filter(r => r.url);
       H.lotes.push({ id, fuente: "BCA", subastaId: s.id, online: s.online,
         subasta: { nombre: s.nombre, canal: s.canal, ubicacion: s.ubicacion, online: s.online, tipo: s.tipo, inicio: s.inicio, fin: s.fin },
-        cierreLote: s.online ? utcStr(v.SaleEndDateString) : null,
-        lote: v.LotNumber, matricula: (v.RegistrationNumber || "").replace(/[\s-]/g, "").toUpperCase() || null, vin: v.VIN || null, marca: v.Make, modelo: v.Model,
-        derivado: (v.VehicleInfoHeadline || "").replace(/,\s*\d{4}$/, ""), motor: cc ? Math.round(cc / 100) / 10 : null, cv: +v.PowerPs || +kv["Potencia (CV)"] || null, km: +v.Mileage > 0 ? +v.Mileage : null,
-        fechaMatric: fm, anio: fm ? +fm.slice(0, 4) : null, carroceria: kv["Tipo Carrocería"] && kv["Tipo Carrocería"] !== "Other" ? kv["Tipo Carrocería"] : null, tipo: tipoOf(kv["Tipo Carrocería"], v.VehicleInfoHeadline, plz, v.VehicleType, v.Model),
-        combustible: normFuel(v.FuelType), combustibleOrig: v.FuelType || null, color: kv["Color"] || null, danosClasif: +v.CosmeticGrade || null, gradoMecanico: v.MechanicalGrade && v.MechanicalGrade !== "z" ? v.MechanicalGrade : null,
-        plazas: plz, ubicacion: zona(ubV) || s.ubicacion, ubicacionVehiculo: ubV, iva: /rebu|marginal/i.test(ivaS) ? "REBU" : (ivaS ? "General" : null), procedencia: kv["Procedencia del vehículo"] || (kv["Vehicle source"] === "Lease" ? "Renting" : null),
-        importado: yn(kv["Importado"]), libro: yn(kv["Historial / Libro de Revisiones"] || kv["Service history present"]?.replace("Present", "Sí")), duenos: own && /^\d+$/.test(own) ? +own : null,
-        averias: av, accidentes: ac, manipKm: mk, autoDetectado: (av || ac || mk) ? true : null, notasVendedor: com ? com.slice(0, 400) : null, danosAccidente: kv["Accident damage"] === "Yes" ? "Daños de accidente registrados por el vendedor (sin detalle de gravedad)" : null,
-        precioReserva: pos(v.ReservePrice), precioSalida: sinPujas ? pos(v.StartingBid) : null, siguientePuja: pos(v.NextBidPrice), precioCompraYa: pos(v.BuyNowPrice),
-        pujaActual: pos(v.HighestBid), numPujas: +v.NumberOfBids || 0, sobreCerrado: s.online && v.SaleHostBrand === "BuyerGateway" && !(+v.BidIncrement > 0) || null, uso: kv["Uso especial"] || null,
-        fotoIds: it.fotoIds || [], miniPack: it.thumb ? pack : null, url: it.url, revisadoEn: H.inicio });
+        cierreLote: s.online ? utc(v.LotEndDateTime || v.AuctionEndDateTime) : null,
+        lote: v.LotNumber || null, matricula: (v.RegistrationNumber || "").replace(/[\s-]/g, "").toUpperCase() || null, vin: d.VinNumber || null, marca, modelo,
+        derivado: [marca, modelo, tipoV].filter(Boolean).join(" "), motor: cc ? Math.round(cc / 100) / 10 : null, cv, km: +(d.TotalMileageValue || v.TotalMileageValue) > 0 ? +(d.TotalMileageValue || v.TotalMileageValue) : null,
+        fechaMatric: fm, anio: fm ? +fm.slice(0, 4) : null, carroceria: carrOk, tipo: tipoOf(carrOk, tipoV, plz, v.VehicleKind === "Light Commercial Vehicle" ? "LCV" : "", modelo),
+        combustible: normFuel(d.FuelType || v.FuelType), combustibleOrig: d.FuelType || v.FuelType || null, color: d.Color || v.Color || null, danosClasif: cos ? +cos : null, gradoMecanico: mec ? mec[1] : null,
+        plazas: plz, ubicacion: zona(ubV) || s.ubicacion, ubicacionVehiculo: ubV, iva: /rebu|marginal/i.test(ivaS) ? "REBU" : (ivaS ? "General" : null), procedencia: PROC[src] || null,
+        importado: yn(d.Imported), libro: /^(present|full|complete|yes)/i.test(serv) ? true : /^(missing|no)/i.test(serv) ? false : null, duenos: own != null && /^\d+$/.test(String(own)) ? +own : null,
+        averias: av, accidentes: ac, manipKm: mk, autoDetectado: (av || ac || mk) ? true : null, notasVendedor: com ? com.slice(0, 400) : null,
+        danosAccidente: /^(yes|s[ií])/i.test(kv["accident damage"] || "") ? "Daños de accidente registrados por el vendedor (sin detalle de gravedad)" : null,
+        precioReserva: pos(v.ReservePriceAmount), precioSalida: sinPujas ? pos(v.StartingBid) : null, siguientePuja: puja && inc ? puja + inc : null, precioCompraYa: pos(v.FixedPrice) || pos(v.FixedPriceAmount),
+        pujaActual: puja, numPujas: puja ? 1 : 0, sobreCerrado: null, uso: uso ? (/normal/i.test(uso) ? "Uso Normal" : uso) : null,
+        fotoIds: it.fotoIds || [], informes: informes.length ? informes : undefined, miniPack: it.thumb ? pack : null, url: it.url, revisadoEn: H.inicio });
     }
     H.subastas.forEach(s => { delete s.saleId; });
     H.estado = "listo";
@@ -139,18 +161,18 @@ window.__huelsan = (() => {
   async function instantanea(saleIds) {
     const out = [];
     for (const sid of saleIds) {
-      let total = 0;
-      for (let p = 1; p <= 20; p++) {
-        let r; try { r = await fetch("/buyer/facetedsearch/GetViewModel?bq=saleid_exact:" + sid + "&saleHeader=true&cultureCode=es&sort=LotNumber&page=" + p, { method: "POST" }).then(r => r.json()); } catch (e) { out.push({ saleId: sid, error: String(e) }); break; }
-        const vr = r.VehicleResults || []; if (!vr.length) break; total += vr.length;
-        for (const v of vr) {
-          const key = v.LotId && v.LotId !== "0" ? v.LotId : v.VehicleId; const o = { id: "bca-" + key, saleId: sid, vin: v.VIN || null };
-          for (const [k, x] of Object.entries(v)) if (x != null && x !== "" && typeof x !== "object" && /bid|price|sold|status|phase|state|result|winning|hammer|closed|withdraw/i.test(k)) o[k] = x;
-          out.push(o);
-        }
-        if (vr.length < 50) break;
+      let items; try { items = await lotesDeSubasta(sid, true); } catch (e) { out.push({ saleId: sid, error: String(e) }); continue; }
+      if (!items.length) { out.push({ saleId: sid, lotes: 0 }); continue; }
+      const rt = {};
+      for (let i = 0; i < items.length; i += 60) {
+        const q = items.slice(i, i + 60).map(v => "lotIds=" + v.LotId).join("&");
+        try { for (const r of await J("/sales/api/realtimedata?" + q)) rt[r.LotId] = r; } catch (e) { }
       }
-      if (!total) out.push({ saleId: sid, lotes: 0 });
+      for (const v of items) {
+        const o = { id: "bca-" + v.LotId, saleId: sid, vin: null, matricula: v.RegistrationNumber || null };
+        for (const src of [v, rt[v.LotId] || {}]) for (const [k, x] of Object.entries(src)) if (x != null && x !== "" && typeof x !== "object" && /bid|price|sold|status|phase|state|result|winning|hammer|closed|withdraw|cancel|pending/i.test(k)) o[k] = x;
+        out.push(o);
+      }
     }
     return out;
   }

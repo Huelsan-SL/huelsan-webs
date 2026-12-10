@@ -345,7 +345,7 @@ const fdt=iso=>{if(!iso)return"—";const d=new Date(iso);return d.toLocaleDateS
 const toNum=v=>{if(v==null||v==="")return null;if(typeof v==="number")return v;const s=String(v).trim().replace(/\s/g,"");if(!s)return null;const n=Number(s.replace(/\./g,"").replace(",","."));return isNaN(n)?null:n};
 const toDec=v=>{if(v==null||v==="")return null;if(typeof v==="number")return v;const n=Number(String(v).trim().replace(",","."));return isNaN(n)?null:n};
 document.addEventListener("toggle",e=>{if(e.target&&e.target.id==="aucdet")S.aucOpen=e.target.open},true);
-let toastT;function urlPortal(l){const m=String(l.matricula||"").replace(/[^0-9A-Za-z]/g,"").toUpperCase();return(/bca/i.test(l.fuente||l.url||"")&&m)?"https://es.bca-europe.com/search?q="+m:(l.url||"")}
+let toastT;function urlPortal(l){const u=String(l.url||"");if(/bca\.com\/sales/i.test(u))return u;return(/bca/i.test(l.fuente||u)&&l.matricula)?"https://www.bca.com/sales/#Search":u}
 function toast(m){let t=$("#toast");if(!t){t=document.createElement("div");t.id="toast";t.className="toast";t.setAttribute("role","status");document.body.appendChild(t)}t.textContent=m;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,3200)}
 
 const TIPOS=["Utilitario","Compacto","Berlina","Familiar","Monovolumen","SUV","4x4","Deportivo","Descapotable","Furgoneta","Comercial"];
@@ -654,7 +654,7 @@ function chk(group,val,checked){return`<label class="chk"><input type="checkbox"
 function liveSubs(){return[...S.subastas.values()].filter(s=>!s.archivada&&(!s.fin||new Date(s.fin).getTime()>=now()))}
 /* ---------- recogida manual de BCA ---------- */
 const REC_TRIGGER="trig_014RqBuRNAjLsKnhMoQkj1FR", LOGIN_TRIGGER="trig_015CMYN4rvg5XcS24d4uT4zM";
-const BCA_URL="https://es.bca-europe.com/buyer/facetedSearch/saleCalendar";
+const BCA_URL="https://www.bca.com/sales/#LiveAuctions";
 const REC={busy:"",msg:"",msgKind:""};
 const recActiva=r=>r&&["solicitada","en curso"].includes(r.estado)&&(now()-new Date(r.inicio||r.solicitada||0).getTime())<45*60000;
 function recPanel(){

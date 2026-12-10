@@ -4,7 +4,7 @@
 "use strict";
 const SB_URL = "https://ajxdzchffqaphkmetswx.supabase.co";
 const SB_KEY = "sb_publishable_8n9P6btJois-b7B3-kNTTQ_YG6D4S1X";
-const BCA_URL = "https://es.bca-europe.com/buyer/facetedSearch/saleCalendar";
+const BCA_URL = "https://www.bca.com/sales/#LiveAuctions";
 const MAX_MIN = 45; // una recogida que lleva más de esto se da por muerta
 
 /* ---------- sesión propia de la extensión (se inicia una vez desde el icono) ---------- */
@@ -52,12 +52,9 @@ async function iniciar(origen) {
 }
 async function sesionBCAok() {
   try {
-    const O = "https://es.bca-europe.com";
-    const cal = await fetch(O + "/buyer/facetedSearch/GetSaleCalendarViewModel?page=1&bq=salecountry_exact:ES&cultureCode=es", { method: "POST", credentials: "include" }).then(x => x.json());
-    const sale = (cal.SaleCalendarViewModel || []).flatMap(g => g.Values)[0];
-    if (!sale) return true;
-    const v = await fetch(O + "/buyer/facetedsearch/GetViewModel?bq=saleid_exact:" + sale.SaleId + "&saleHeader=true&cultureCode=es&sort=LotNumber&page=1", { method: "POST", credentials: "include" }).then(x => x.json());
-    return !v.IsUserAnonymous;
+    const r = await fetch("https://www.bca.com/sales/api/traderUser/", { credentials: "include" });
+    if (!r.ok) return false;
+    const j = await r.json(); return !!(j && j.Id);
   } catch (e) { return true; } // si no se puede comprobar, se intenta igualmente
 }
 async function abrirBCA() {
@@ -113,25 +110,23 @@ chrome.runtime.onMessage.addListener((m, sender, responder) => {
         return { ok: true, tipo: r.headers.get("content-type") || "image/jpeg", base64: btoa(bin) };
       }
       case "docs-bca": {
-        // Documentos PDF de la ficha de un lote de BCA (peritaje, historial de mantenimiento…), con la sesión del usuario
-        const u = new URL(String(m.url || ""), "https://es.bca-europe.com"); if (u.origin !== "https://es.bca-europe.com") throw new Error("URL no válida");
+        // Documentos PDF de la ficha de un lote de BCA (peritaje, Car Check, historial de servicio…), con la sesión del usuario.
+        // La URL del lote es https://www.bca.com/sales/#LotDetails/?AuctionId=…&VehicleId=… (los lotes antiguos, de es.bca-europe.com, ya no tienen ficha).
+        const ids = String(m.url || "").match(/AuctionId=(\d+).*?VehicleId=(\d+)/);
+        if (!ids) return { ok: true, docs: [], candidatos: 0, antiguo: true };
         if (!(await sesionBCAok())) return { ok: true, sinSesion: true, docs: [] };
-        const h = await (await fetch(u.href, { credentials: "include" })).text();
-        const cand = new Map();
-        for (const x of h.matchAll(/(?:href|src|data-[a-z-]*url|data-href)\s*=\s*["']([^"']+)["']/gi)) {
-          let a = x[1].replace(/&amp;/g, "&"); if (/VehicleImage/i.test(a) || /\.(?:png|jpe?g|gif|svg|css|js|ico|woff2?)(?:\?|$)/i.test(a)) continue;
-          if (/DocType=|\.pdf|\/Document|Download|Report|Informe|Peritaj|Valoraci|Tasaci|Service|Mantenim|Historial/i.test(a)) { try { a = new URL(a, u.href).href } catch (e) { continue } if (/^https:\/\/(es\.bca-europe\.com|www1\.bcaimage\.com)\//.test(a)) cand.set(a, 1); }
-        }
+        const det = await (await fetch("https://www.bca.com/sales/api/lot?AuctionId=" + ids[1] + "&VehicleId=" + ids[2], { credentials: "include" })).json();
+        const rep = ((det.Vehicle || {}).Reports || []).filter(r => /^https:\/\/(www1?\.)?bcaimage\.com\//.test(r.Url || "")).slice(0, 12);
         const docs = [];
-        for (const a of [...cand.keys()].slice(0, 12)) {
+        for (const r of rep) {
           try {
-            const r = await fetch(a, { credentials: "include" }); if (!r.ok) continue;
-            const bytes = new Uint8Array(await r.arrayBuffer()); if (bytes.length < 200 || String.fromCharCode(...bytes.subarray(0, 4)) !== "%PDF") continue;
+            const x = await fetch(r.Url, { credentials: "include" }); if (!x.ok) continue;
+            const bytes = new Uint8Array(await x.arrayBuffer()); if (bytes.length < 200 || String.fromCharCode(...bytes.subarray(0, 4)) !== "%PDF") continue;
             let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-            docs.push({ nombre: a.slice(-60), base64: btoa(bin) });
+            docs.push({ nombre: (r.Title || "documento").slice(0, 60), base64: btoa(bin) });
           } catch (e) { }
         }
-        return { ok: true, docs, candidatos: cand.size };
+        return { ok: true, docs, candidatos: rep.length };
       }
       case "miniatura": {
         const r = await fetch(m.src); if (!r.ok) throw new Error("img " + r.status);
