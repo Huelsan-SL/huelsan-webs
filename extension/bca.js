@@ -58,6 +58,17 @@
     try { res = await colector().run(); } finally { clearInterval(tic); }
     if (res.sesion === "anonima") { await enviar({ tipo: "fin", sinSesion: true, error: "La sesión de BCA se cerró durante la recogida." }); banner("La sesión de BCA se cerró: vuelve a lanzar la recogida.", "#b42318"); return; }
 
+    // Si ya se recogió otro portal en esta misma recogida, se descartan los coches repetidos (mismo bastidor o matrícula)
+    const H = window.__H; let dup = 0;
+    const cola = await enviar({ tipo: "cola" }).catch(() => ({}));
+    const ex = new Set((cola && cola.vistos) || []);
+    const claves = l => [l.vin ? "v:" + String(l.vin).toUpperCase() : null, l.matricula ? "m:" + String(l.matricula).toUpperCase() : null].filter(Boolean);
+    if (ex.size) {
+      H.lotes = H.lotes.filter(l => { if (claves(l).some(k => ex.has(k))) { dup++; return false; } return true; });
+      res.lotes = H.lotes.length; res.conSalida = H.lotes.filter(l => l.precioSalida).length; res.conFoto = H.lotes.filter(l => l.miniPack).length;
+    }
+    res.duplicados = dup;
+    res.claves = H.lotes.flatMap(claves);
     const partes = colector().partes();
     for (let i = 0; i < partes.length; i++) {
       banner(`Guardando en la app: ${i + 1} de ${partes.length}…`);

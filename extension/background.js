@@ -6,7 +6,7 @@ const SB_URL = "https://ajxdzchffqaphkmetswx.supabase.co";
 const SB_KEY = "sb_publishable_8n9P6btJois-b7B3-kNTTQ_YG6D4S1X";
 const URL_NUEVO = "https://www.bca.com/sales/#LiveAuctions";
 const URL_ANTIGUO = "https://es.bca-europe.com/buyer/facetedSearch/saleCalendar";
-const MAX_MIN = 45; // una recogida que lleva más de esto se da por muerta
+const MAX_MIN = 90; // una recogida que lleva más de esto se da por muerta
 
 /* ---------- sesión propia de la extensión (se inicia una vez desde el icono) ---------- */
 async function getSes() { return (await chrome.storage.local.get("sesion")).sesion || null; }
@@ -45,9 +45,10 @@ async function iniciar(origen) {
   const j = await getJob();
   if (vivo(j)) { try { await chrome.windows.update(j.windowId, { focused: true }); } catch (e) {} return { ok: false, msg: "Ya hay una recogida en marcha." }; }
   await token(); // falla pronto si no hay sesión
-  const w = await chrome.windows.create({ url: await elegirPortal(), type: "popup", width: 1150, height: 820, focused: origen !== "alarma" });
+  const cola = await colaPortales();
+  const w = await chrome.windows.create({ url: cola[0], type: "popup", width: 1150, height: 820, focused: origen !== "alarma" });
   const tabId = w.tabs && w.tabs[0] && w.tabs[0].id;
-  await setJob({ tabId, windowId: w.id, origen, inicio: Date.now(), terminado: false });
+  await setJob({ tabId, windowId: w.id, origen, inicio: Date.now(), terminado: false, cola, fase: 0, vistos: [], acum: { subastas: 0, lotes: 0, conSalida: 0, duplicados: 0 }, avisos: [] });
   await ajuste("recogida/actual", { estado: "solicitada", solicitada: new Date().toISOString(), mensaje: "Abriendo BCA…" }).catch(() => {});
   return { ok: true, msg: "Recogida lanzada: se ha abierto BCA en una ventana." };
 }
@@ -70,14 +71,15 @@ async function sesionAntigua() {
     return !v.IsUserAnonymous;
   } catch (e) { return false; }
 }
-async function elegirPortal() {
+async function colaPortales() {
   const pref = (await chrome.storage.local.get("portal")).portal || "auto";
-  if (pref === "nuevo") return URL_NUEVO;
-  if (pref === "antiguo") return URL_ANTIGUO;
-  if (await sesionNueva()) return URL_NUEVO;
-  if (await sesionAntigua()) return URL_ANTIGUO;
-  return URL_NUEVO;
+  if (pref === "nuevo") return [URL_NUEVO];
+  if (pref === "antiguo") return [URL_ANTIGUO];
+  const [n, a] = await Promise.all([sesionNueva(), sesionAntigua()]);
+  const cola = []; if (n) cola.push(URL_NUEVO); if (a) cola.push(URL_ANTIGUO);
+  return cola.length ? cola : [URL_NUEVO]; // sin sesión en ninguno: se abre el nuevo y se espera el login
 }
+async function elegirPortal() { return (await colaPortales())[0]; }
 async function docsAntiguo(m) {
         // Documentos PDF de la ficha de un lote de BCA (peritaje, historial de mantenimiento…), con la sesión del usuario
         const u = new URL(String(m.url || ""), "https://es.bca-europe.com"); if (u.origin !== "https://es.bca-europe.com") throw new Error("URL no válida");
@@ -117,6 +119,7 @@ chrome.runtime.onMessage.addListener((m, sender, responder) => {
       case "logout": await setSes(null); return { ok: true };
       case "info": { const s = await getSes(); const { auto, hora } = await chrome.storage.local.get(["auto", "hora"]); return { email: s && s.email, auto: !!auto, hora: hora || "08:45", job: await getJob() }; }
       case "auto": { await chrome.storage.local.set({ auto: !!m.auto, hora: m.hora || "08:45" }); await programar(); return { ok: true }; }
+      case "cola": { const j = await getJob(); return { ok: true, vistos: j && j.vistos || [] }; }
       case "recoger": return await iniciar(m.origen || "app");
       case "abrir-bca": return await abrirBCA();
       case "trabajo?": { const j = await getJob(); return { trabajo: !!(vivo(j) && j.tabId === tabId) }; }
@@ -186,13 +189,29 @@ chrome.runtime.onMessage.addListener((m, sender, responder) => {
       }
       case "fin": {
         const j = await getJob(); const r = m.resumen || {};
-        const doc = m.error
-          ? { estado: m.sinSesion ? "sin sesión" : "error", fin: new Date().toISOString(), mensaje: m.error }
-          : { estado: "listo", inicio: new Date(j ? j.inicio : Date.now()).toISOString(), fin: new Date().toISOString(), subastas: (r.subastas || []).length, lotes: r.lotes || 0, conSalida: r.conSalida || 0,
-              mensaje: `${(r.subastas || []).length} subastas y ${(r.lotes || 0).toLocaleString("es-ES")} lotes (${r.conSalida || 0} con precio de salida). Se incorporan al abrir la app.` };
+        const nombre = u => /bca-europe/.test(u || "") ? "portal antiguo" : "portal nuevo";
+        if (j && j.cola && j.fase < j.cola.length - 1) {
+          // Quedan portales por recoger: se acumula lo hecho y se pasa al siguiente en la misma ventana
+          const acum = { ...j.acum }; const avisos = [...j.avisos]; let vistos = j.vistos;
+          if (m.error) avisos.push(nombre(j.cola[j.fase]) + ": " + m.error);
+          else { acum.subastas += (r.subastas || []).length; acum.lotes += r.lotes || 0; acum.conSalida += r.conSalida || 0; acum.duplicados += r.duplicados || 0; vistos = vistos.concat(r.claves || []); }
+          const fase = j.fase + 1;
+          await setJob({ ...j, fase, acum, avisos, vistos });
+          await ajuste("recogida/actual", { estado: "en curso", inicio: new Date(j.inicio).toISOString(), mensaje: "Pasando al " + nombre(j.cola[fase]) + "…" }).catch(() => {});
+          await chrome.tabs.update(j.tabId, { url: j.cola[fase] });
+          return { ok: true };
+        }
+        let acum = j && j.acum ? { ...j.acum } : { subastas: 0, lotes: 0, conSalida: 0, duplicados: 0 }; const avisos = j && j.avisos ? [...j.avisos] : [];
+        if (m.error) avisos.push((j && j.cola ? nombre(j.cola[j.fase]) + ": " : "") + m.error);
+        else { acum.subastas += (r.subastas || []).length; acum.lotes += r.lotes || 0; acum.conSalida += r.conSalida || 0; acum.duplicados += r.duplicados || 0; }
+        const hecho = acum.lotes > 0 || acum.subastas > 0;
+        const doc = !hecho
+          ? { estado: m.sinSesion ? "sin sesión" : "error", fin: new Date().toISOString(), mensaje: avisos.join(" · ") || m.error || "No se recogió nada." }
+          : { estado: "listo", inicio: new Date(j ? j.inicio : Date.now()).toISOString(), fin: new Date().toISOString(), subastas: acum.subastas, lotes: acum.lotes, conSalida: acum.conSalida,
+              mensaje: `${acum.subastas} subastas y ${acum.lotes.toLocaleString("es-ES")} lotes (${acum.conSalida} con precio de salida)` + (j && j.cola && j.cola.length > 1 ? `, de ${j.cola.length} portales` + (acum.duplicados ? `, ${acum.duplicados} repetidos descartados` : "") : "") + ". Se incorporan al abrir la app." + (avisos.length ? " Avisos: " + avisos.join(" · ") : "") };
         await ajuste("recogida/actual", doc).catch(() => {});
-        if (j) { await setJob({ ...j, terminado: true }); if (!m.error && j.windowId) { try { await chrome.windows.remove(j.windowId); } catch (e) {} } }
-        aviso(m.error ? "Recogida de BCA sin terminar" : "Recogida de BCA terminada", doc.mensaje);
+        if (j) { await setJob({ ...j, terminado: true }); if (hecho && !avisos.length && j.windowId) { try { await chrome.windows.remove(j.windowId); } catch (e) {} } }
+        aviso(hecho ? "Recogida de BCA terminada" : "Recogida de BCA sin terminar", doc.mensaje);
         return { ok: true };
       }
       default: return { ok: false, msg: "Mensaje desconocido" };
