@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Huelsan · Recogida BCA y anuncios",
   "short_name": "Huelsan BCA",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Recoge las subastas y lotes de BCA con tu sesión para la app de gestión de Huelsan Automoción, y te ayuda a rellenar los anuncios en los portales.",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -13,6 +13,7 @@
   ],
   "host_permissions": [
     "https://www.bca.com/*",
+    "https://es.bca-europe.com/*",
     "https://www1.bcaimage.com/*",
     "https://www.bcaimage.com/*",
     "https://ajxdzchffqaphkmetswx.supabase.co/*"
@@ -39,6 +40,16 @@
       ],
       "js": [
         "colector.js",
+        "bca.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://es.bca-europe.com/*"
+      ],
+      "js": [
+        "colector-antiguo.js",
         "bca.js"
       ],
       "run_at": "document_idle"

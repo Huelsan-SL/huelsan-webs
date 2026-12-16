@@ -16,8 +16,18 @@
   };
   const sleep = ms => new Promise(res => setTimeout(res, ms));
 
-  // Sesión del portal nuevo (www.bca.com/sales): si hay usuario, la API devuelve su ficha; si no, redirige al login (no es JSON)
+  // BCA tiene dos portales a la vez: el antiguo (es.bca-europe.com) y el nuevo (www.bca.com/sales). Cada uno usa su colector.
+  const ANTIGUO = location.hostname === "es.bca-europe.com";
+  const colector = () => ANTIGUO ? window.__huelsanAntiguo : window.__huelsan;
   async function sesionIniciada() {
+    if (ANTIGUO) {
+      const cal = await fetch(location.origin + "/buyer/facetedSearch/GetSaleCalendarViewModel?page=1&bq=salecountry_exact:ES&cultureCode=es", { method: "POST", credentials: "include" }).then(x => x.json());
+      const sale = (cal.SaleCalendarViewModel || []).flatMap(g => g.Values)[0];
+      if (!sale) return true; // sin subastas: no hay forma de saberlo, seguimos
+      const v = await fetch(location.origin + "/buyer/facetedsearch/GetViewModel?bq=saleid_exact:" + sale.SaleId + "&saleHeader=true&cultureCode=es&sort=LotNumber&page=1", { method: "POST", credentials: "include" }).then(x => x.json());
+      return !v.IsUserAnonymous;
+    }
+    // Portal nuevo: si hay usuario, la API devuelve su ficha; si no, redirige al login (no es JSON)
     const r = await fetch("https://www.bca.com/sales/api/traderUser/", { credentials: "include" });
     if (!r.ok) return false;
     const j = await r.json(); return !!(j && j.Id);
@@ -39,16 +49,16 @@
 
     banner("Recogiendo subastas y lotes… No cierres esta ventana (15–25 min).");
     const tic = setInterval(() => {
-      const e = window.__huelsan.estado(); if (!e) return;
+      const e = colector().estado(); if (!e) return;
       const txt = e.estado === "fichas" ? `Leyendo fichas: ${e.hechas || 0} de ${e.total || "?"}` : e.estado === "lotes" ? "Leyendo los lotes de cada subasta…" : e.estado === "calendario" ? "Leyendo el calendario de subastas…" : "Preparando los datos…";
       banner(txt + " · No cierres esta ventana.");
       enviar({ tipo: "progreso", mensaje: txt }).catch(() => {});
     }, 5000);
     let res;
-    try { res = await window.__huelsan.run(); } finally { clearInterval(tic); }
+    try { res = await colector().run(); } finally { clearInterval(tic); }
     if (res.sesion === "anonima") { await enviar({ tipo: "fin", sinSesion: true, error: "La sesión de BCA se cerró durante la recogida." }); banner("La sesión de BCA se cerró: vuelve a lanzar la recogida.", "#b42318"); return; }
 
-    const partes = window.__huelsan.partes();
+    const partes = colector().partes();
     for (let i = 0; i < partes.length; i++) {
       banner(`Guardando en la app: ${i + 1} de ${partes.length}…`);
       const a = await enviar({ tipo: "paquete", paquete: partes[i] });

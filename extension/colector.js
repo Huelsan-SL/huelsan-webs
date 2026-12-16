@@ -101,6 +101,10 @@ window.__huelsan = (() => {
       }
       H.hechas++;
     });
+    const fallos = raw.filter(x => x._err);
+    if (raw.length && fallos.length > raw.length * 0.2) throw new Error("BCA falló al dar la ficha de " + fallos.length + " de " + raw.length + " lotes (" + fallos[0]._err.slice(0, 120) + "). Vuelve a intentarlo en unos minutos.");
+    for (let k = raw.length - 1; k >= 0; k--) if (raw[k]._err) raw.splice(k, 1); // lotes sin ficha: se omiten antes que guardarlos a medias
+    H.fallos = fallos.length;
     H.estado = "montando";
     const porSubasta = {};
     for (const it of raw) {

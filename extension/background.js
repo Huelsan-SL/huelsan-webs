@@ -4,7 +4,8 @@
 "use strict";
 const SB_URL = "https://ajxdzchffqaphkmetswx.supabase.co";
 const SB_KEY = "sb_publishable_8n9P6btJois-b7B3-kNTTQ_YG6D4S1X";
-const BCA_URL = "https://www.bca.com/sales/#LiveAuctions";
+const URL_NUEVO = "https://www.bca.com/sales/#LiveAuctions";
+const URL_ANTIGUO = "https://es.bca-europe.com/buyer/facetedSearch/saleCalendar";
 const MAX_MIN = 45; // una recogida que lleva más de esto se da por muerta
 
 /* ---------- sesión propia de la extensión (se inicia una vez desde el icono) ---------- */
@@ -44,21 +45,62 @@ async function iniciar(origen) {
   const j = await getJob();
   if (vivo(j)) { try { await chrome.windows.update(j.windowId, { focused: true }); } catch (e) {} return { ok: false, msg: "Ya hay una recogida en marcha." }; }
   await token(); // falla pronto si no hay sesión
-  const w = await chrome.windows.create({ url: BCA_URL, type: "popup", width: 1150, height: 820, focused: origen !== "alarma" });
+  const w = await chrome.windows.create({ url: await elegirPortal(), type: "popup", width: 1150, height: 820, focused: origen !== "alarma" });
   const tabId = w.tabs && w.tabs[0] && w.tabs[0].id;
   await setJob({ tabId, windowId: w.id, origen, inicio: Date.now(), terminado: false });
   await ajuste("recogida/actual", { estado: "solicitada", solicitada: new Date().toISOString(), mensaje: "Abriendo BCA…" }).catch(() => {});
   return { ok: true, msg: "Recogida lanzada: se ha abierto BCA en una ventana." };
 }
-async function sesionBCAok() {
+/* BCA mantiene dos portales a la vez (el antiguo, es.bca-europe.com, y el nuevo, www.bca.com/sales) con sesiones separadas.
+   Se abre aquel en el que ya hay sesión; si no hay en ninguno, el nuevo (el antiguo acabará desapareciendo). */
+async function sesionNueva() {
   try {
     const r = await fetch("https://www.bca.com/sales/api/traderUser/", { credentials: "include" });
     if (!r.ok) return false;
     const j = await r.json(); return !!(j && j.Id);
-  } catch (e) { return true; } // si no se puede comprobar, se intenta igualmente
+  } catch (e) { return false; }
+}
+async function sesionAntigua() {
+  try {
+    const O = "https://es.bca-europe.com";
+    const cal = await fetch(O + "/buyer/facetedSearch/GetSaleCalendarViewModel?page=1&bq=salecountry_exact:ES&cultureCode=es", { method: "POST", credentials: "include" }).then(x => x.json());
+    const sale = (cal.SaleCalendarViewModel || []).flatMap(g => g.Values)[0];
+    if (!sale) return true;
+    const v = await fetch(O + "/buyer/facetedsearch/GetViewModel?bq=saleid_exact:" + sale.SaleId + "&saleHeader=true&cultureCode=es&sort=LotNumber&page=1", { method: "POST", credentials: "include" }).then(x => x.json());
+    return !v.IsUserAnonymous;
+  } catch (e) { return false; }
+}
+async function elegirPortal() {
+  const pref = (await chrome.storage.local.get("portal")).portal || "auto";
+  if (pref === "nuevo") return URL_NUEVO;
+  if (pref === "antiguo") return URL_ANTIGUO;
+  if (await sesionNueva()) return URL_NUEVO;
+  if (await sesionAntigua()) return URL_ANTIGUO;
+  return URL_NUEVO;
+}
+async function docsAntiguo(m) {
+        // Documentos PDF de la ficha de un lote de BCA (peritaje, historial de mantenimiento…), con la sesión del usuario
+        const u = new URL(String(m.url || ""), "https://es.bca-europe.com"); if (u.origin !== "https://es.bca-europe.com") throw new Error("URL no válida");
+        if (!(await sesionAntigua())) return { ok: true, sinSesion: true, docs: [] };
+        const h = await (await fetch(u.href, { credentials: "include" })).text();
+        const cand = new Map();
+        for (const x of h.matchAll(/(?:href|src|data-[a-z-]*url|data-href)\s*=\s*["']([^"']+)["']/gi)) {
+          let a = x[1].replace(/&amp;/g, "&"); if (/VehicleImage/i.test(a) || /\.(?:png|jpe?g|gif|svg|css|js|ico|woff2?)(?:\?|$)/i.test(a)) continue;
+          if (/DocType=|\.pdf|\/Document|Download|Report|Informe|Peritaj|Valoraci|Tasaci|Service|Mantenim|Historial/i.test(a)) { try { a = new URL(a, u.href).href } catch (e) { continue } if (/^https:\/\/(es\.bca-europe\.com|www1\.bcaimage\.com)\//.test(a)) cand.set(a, 1); }
+        }
+        const docs = [];
+        for (const a of [...cand.keys()].slice(0, 12)) {
+          try {
+            const r = await fetch(a, { credentials: "include" }); if (!r.ok) continue;
+            const bytes = new Uint8Array(await r.arrayBuffer()); if (bytes.length < 200 || String.fromCharCode(...bytes.subarray(0, 4)) !== "%PDF") continue;
+            let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+            docs.push({ nombre: a.slice(-60), base64: btoa(bin) });
+          } catch (e) { }
+        }
+        return { ok: true, docs, candidatos: cand.size };
 }
 async function abrirBCA() {
-  const w = await chrome.windows.create({ url: BCA_URL, type: "popup", width: 1150, height: 820, focused: true });
+  const w = await chrome.windows.create({ url: await elegirPortal(), type: "popup", width: 1150, height: 820, focused: true });
   return { ok: true, msg: "BCA abierto. Inicia sesión en esa ventana." };
 }
 function aviso(titulo, texto) {
@@ -113,8 +155,8 @@ chrome.runtime.onMessage.addListener((m, sender, responder) => {
         // Documentos PDF de la ficha de un lote de BCA (peritaje, Car Check, historial de servicio…), con la sesión del usuario.
         // La URL del lote es https://www.bca.com/sales/#LotDetails/?AuctionId=…&VehicleId=… (los lotes antiguos, de es.bca-europe.com, ya no tienen ficha).
         const ids = String(m.url || "").match(/AuctionId=(\d+).*?VehicleId=(\d+)/);
-        if (!ids) return { ok: true, docs: [], candidatos: 0, antiguo: true };
-        if (!(await sesionBCAok())) return { ok: true, sinSesion: true, docs: [] };
+        if (!ids) return await docsAntiguo(m);
+        if (!(await sesionNueva())) return { ok: true, sinSesion: true, docs: [] };
         const det = await (await fetch("https://www.bca.com/sales/api/lot?AuctionId=" + ids[1] + "&VehicleId=" + ids[2], { credentials: "include" })).json();
         const rep = ((det.Vehicle || {}).Reports || []).filter(r => /^https:\/\/(www1?\.)?bcaimage\.com\//.test(r.Url || "")).slice(0, 12);
         const docs = [];
