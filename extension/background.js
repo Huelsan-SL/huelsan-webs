@@ -101,9 +101,9 @@ async function docsAntiguo(m) {
         }
         return { ok: true, docs, candidatos: cand.size };
 }
-async function abrirBCA() {
-  const w = await chrome.windows.create({ url: await elegirPortal(), type: "popup", width: 1150, height: 820, focused: true });
-  return { ok: true, msg: "BCA abierto. Inicia sesión en esa ventana." };
+async function abrirBCA(portal) {
+  const w = await chrome.windows.create({ url: portal === "antiguo" ? URL_ANTIGUO : portal === "nuevo" ? URL_NUEVO : await elegirPortal(), type: "popup", width: 1150, height: 820, focused: true });
+  return { ok: true, msg: "BCA (" + (portal === "antiguo" ? "portal antiguo" : portal === "nuevo" ? "portal nuevo" : "portal con sesión") + ") abierto. Inicia sesión en esa ventana." };
 }
 function aviso(titulo, texto) {
   try { chrome.notifications.create({ type: "basic", iconUrl: "icono128.png", title: titulo, message: texto }); } catch (e) {}
@@ -121,7 +121,7 @@ chrome.runtime.onMessage.addListener((m, sender, responder) => {
       case "auto": { await chrome.storage.local.set({ auto: !!m.auto, hora: m.hora || "08:45" }); await programar(); return { ok: true }; }
       case "cola": { const j = await getJob(); return { ok: true, vistos: j && j.vistos || [] }; }
       case "recoger": return await iniciar(m.origen || "app");
-      case "abrir-bca": return await abrirBCA();
+      case "abrir-bca": return await abrirBCA(m.portal);
       case "trabajo?": { const j = await getJob(); return { trabajo: !!(vivo(j) && j.tabId === tabId) }; }
       case "sesion-bca": {
         await ajuste("recogida/sesion", { estado: m.estado, comprobada: new Date().toISOString(), mensaje: m.mensaje || "" }).catch(() => {});

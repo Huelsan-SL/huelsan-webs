@@ -15,7 +15,8 @@ $("#f-login").addEventListener("submit", async e => {
   if (r && r.ok) { msg(""); pintar(); } else msg(r && r.msg ? "No se ha podido entrar: " + r.msg : "No se ha podido entrar.", true);
 });
 $("#b-recoger").onclick = async () => { const r = await send({ tipo: "recoger", origen: "popup" }); msg(r.msg, !r.ok); };
-$("#b-bca").onclick = async () => { const r = await send({ tipo: "abrir-bca" }); msg(r.msg, !r.ok); };
+$("#b-bca").onclick = async () => { const r = await send({ tipo: "abrir-bca", portal: "nuevo" }); msg(r.msg, !r.ok); };
+$("#b-bca2").onclick = async () => { const r = await send({ tipo: "abrir-bca", portal: "antiguo" }); msg(r.msg, !r.ok); };
 const guardarAuto = async () => { await send({ tipo: "auto", auto: $("#auto").checked, hora: $("#hora").value }); msg($("#auto").checked ? "Recogida diaria activada a las " + $("#hora").value : "Recogida diaria desactivada"); };
 $("#auto").onchange = guardarAuto; $("#hora").onchange = guardarAuto;
 $("#b-salir").onclick = async () => { await send({ tipo: "logout" }); pintar(); };

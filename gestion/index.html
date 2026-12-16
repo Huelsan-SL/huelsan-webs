@@ -671,7 +671,8 @@ function recPanel(){
   return`<section class="rec" aria-label="Recogida de lotes de BCA"><div class="rechead"><h2>Recogida de BCA</h2><div class="recst ${cls}" role="status">${st}</div></div>
     ${seTxt?`<div>${seTxt}</div>`:""}
     <div class="steps">
-      <button class="btn" id="rec-login" ${REC.busy?"disabled":""}>${REC.busy==="login"?"Abriendo…":"1 · Abrir BCA para iniciar sesión"}</button>
+      <button class="btn" id="rec-login" ${REC.busy?"disabled":""}>${REC.busy==="login"?"Abriendo…":"1 · Abrir BCA nuevo"}</button>
+      <button class="btn" id="rec-login-ant" ${REC.busy?"disabled":""}>1 · Abrir BCA antiguo</button>
       <button class="btn primary" id="rec-run" ${REC.busy||act?"disabled":""}>${REC.busy==="run"?"Lanzando…":"2 · Lanzar recogida"}</button>
     </div>
     <div class="recmsg">${REC.msg?`<span style="color:var(${REC.msgKind==="bad"?"--bad":REC.msgKind==="ok"?"--good":"--muted"})">${esc(REC.msg)}</span><br>`:""}Funciona en el ordenador donde esté instalada la extensión «Huelsan · Recogida BCA» (Chrome o Edge). «Lanzar recogida» abre BCA en una ventana: si no tienes la sesión iniciada, entra ahí y la recogida empieza sola (15–25 min). Los lotes aparecen aquí al terminar. En la extensión puedes activar una recogida automática diaria.</div></section>`}
@@ -683,11 +684,11 @@ function recErr(e,host){const c=e&&e.code;
   return({not_granted:"La app no tiene permiso para usar conectores. Revísalo en el menú Permisos del artifact.",capability_disabled:"Los conectores no están disponibles en esta vista.",server_not_connected:"El conector «Claude Code Remote» no está disponible para tu cuenta.",needs_reauth:"Vuelve a conectar «Claude Code Remote» en Ajustes → Conectores.",not_in_manifest:"No se ha dado permiso para esta acción. Puedes activarlo en el menú Permisos del artifact.",approval_required:"Hace falta tu aprobación para lanzar la recogida: vuelve a pulsar y acepta.",cancelled:"Cancelado.",blocked_by_policy:"La política de tu organización no permite esta acción.",tool_error:"Claude no ha aceptado la petición: "+(e.message||"")}[c])||"No se ha podido completar ahora"+(e&&e.message?": "+e.message:".")+" Vuelve a intentarlo."}
 const hayExt=()=>!!document.documentElement.dataset.huelsanExt;
 function extPedir(tipo){return new Promise((res,rej)=>{const id=Math.random().toString(36).slice(2);const fin=()=>{window.removeEventListener("message",h);clearTimeout(t)};const h=e=>{if(e.source===window&&e.data&&e.data.respuesta&&e.data.id===id){fin();e.data.ok?res(e.data):rej(Object.assign(new Error(e.data.msg||"Error"),{code:"ext"}))}};const t=setTimeout(()=>{fin();rej(Object.assign(new Error("La extensión no responde. Recarga la página."),{code:"ext"}))},20000);window.addEventListener("message",h);window.postMessage({huelsanExt:tipo,id},location.origin)})}
-async function fireTrigger(id){if(hayExt())return extPedir(id===LOGIN_TRIGGER?"abrir-bca":"recoger");if(S.mcp)return S.mcp.callTool("Claude Code Remote","fire_trigger",{trigger_id:id});throw Object.assign(new Error(""),{code:"no_ext"})}
-async function recLogin(){
+async function fireTrigger(id,portal){if(hayExt())return extPedir(id===LOGIN_TRIGGER?(portal==="antiguo"?"abrir-bca-antiguo":"abrir-bca-nuevo"):"recoger");if(S.mcp)return S.mcp.callTool("Claude Code Remote","fire_trigger",{trigger_id:id});throw Object.assign(new Error(""),{code:"no_ext"})}
+async function recLogin(portal){
   if(!S.mcp&&!hayExt()){REC.msg=recErr({code:"no_ext"});REC.msgKind="bad";render();return}
   REC.busy="login";REC.msg="";render();
-  try{await fireTrigger(LOGIN_TRIGGER);
+  try{await fireTrigger(LOGIN_TRIGGER,portal);
     const doc={estado:"abriendo",comprobada:new Date().toISOString(),mensaje:"Abriendo BCA en el navegador integrado del ordenador…"};
     S.sesion=doc;if(S.db){try{await S.db.doc("recogida/sesion").set(doc)}catch(e){}}
     REC.msg="Se ha abierto BCA en una ventana nueva: inicia sesión ahí con tu usuario.";REC.msgKind="ok"}
@@ -1475,7 +1476,8 @@ document.addEventListener("click",async e=>{const t=e.target;
   const ar=t.closest("[data-archivar]");if(ar){if(ar.dataset.confirm!=="1"){ar.dataset.confirm="1";ar.textContent=`¿Archivar ${ar.dataset.n} lotes?`;setTimeout(()=>{if(ar.isConnected){ar.dataset.confirm="";ar.textContent="Archivar subasta"}},4000);return}
     await setArchivada(ar.dataset.archivar,true);return}
   const da=t.closest("[data-desarchivar]");if(da){await setArchivada(da.dataset.desarchivar,false);return}
-  if(t.closest("#rec-login")){recLogin();return}
+  if(t.closest("#rec-login-ant")){recLogin("antiguo");return}
+  if(t.closest("#rec-login")){recLogin("nuevo");return}
   if(t.closest("#rec-run")){recRun();return}
   const ivb=t.closest("[data-intvista]");if(ivb){S.intVista=ivb.dataset.intvista;try{localStorage.setItem("hs-int-vista",S.intVista)}catch(e){}render();return}
   const vb=t.closest("[data-vista]");if(vb){S.vista=vb.dataset.vista;try{localStorage.setItem("hs-vista",S.vista)}catch(e){}render();return}
