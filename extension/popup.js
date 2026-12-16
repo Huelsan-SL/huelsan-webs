@@ -5,7 +5,7 @@ const send = m => chrome.runtime.sendMessage(m);
 async function pintar() {
   const i = await send({ tipo: "info" });
   $("#v-login").hidden = !!i.email; $("#v-main").hidden = !i.email;
-  if (i.email) { $("#quien").textContent = "Conectado como " + i.email; $("#auto").checked = i.auto; $("#hora").value = i.hora; }
+  if (i.email) { $("#quien").textContent = "Conectado como " + i.email; $("#ses-bca").textContent = "BCA nuevo: " + (i.bcaNuevo ? "sesión iniciada ✓" : "sin sesión") + " · BCA antiguo: " + (i.bcaAntiguo ? "sesión iniciada ✓" : "sin sesión"); $("#auto").checked = i.auto; $("#hora").value = i.hora; }
   if (i.job && !i.job.terminado) msg("Hay una recogida en marcha.");
 }
 $("#f-login").addEventListener("submit", async e => {

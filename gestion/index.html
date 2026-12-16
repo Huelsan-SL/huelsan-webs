@@ -655,7 +655,8 @@ function liveSubs(){return[...S.subastas.values()].filter(s=>!s.archivada&&(!s.f
 /* ---------- recogida manual de BCA ---------- */
 const REC_TRIGGER="trig_014RqBuRNAjLsKnhMoQkj1FR", LOGIN_TRIGGER="trig_015CMYN4rvg5XcS24d4uT4zM";
 const BCA_URL="https://www.bca.com/sales/#LiveAuctions";
-const REC={busy:"",msg:"",msgKind:""};
+const REC={busy:"",msg:"",msgKind:"",bca:null,bcaT:0};
+function recSesiones(){if(!hayExt()||Date.now()-REC.bcaT<20000)return;REC.bcaT=Date.now();extPedir("info").then(r=>{const n={nuevo:!!r.bcaNuevo,antiguo:!!r.bcaAntiguo};if(!REC.bca||REC.bca.nuevo!==n.nuevo||REC.bca.antiguo!==n.antiguo){REC.bca=n;if(S.tab==="subastas"&&!(document.activeElement&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)))render()}}).catch(()=>{})}
 const recActiva=r=>r&&["solicitada","en curso"].includes(r.estado)&&(now()-new Date(r.inicio||r.solicitada||0).getTime())<45*60000;
 function recPanel(){
   const r=S.recogida;
@@ -667,7 +668,7 @@ function recPanel(){
   else if(["solicitada","en curso"].includes(r.estado)){cls="warn";st=`<b>La última recogida no terminó</b> · empezó ${fdt(r.inicio||r.solicitada)}. Puedes lanzarla de nuevo.`}
   else{cls="bad";st=`<b>La última recogida falló</b> · ${fdt(r.fin)}<div class="recmsg">${esc(r.mensaje||"")}</div>`}
   const act=recActiva(r);
-  const se=S.sesion;const seTxt=!se?"":se.estado==="iniciada"?`<span class="recst ok"><b>Sesión de BCA iniciada</b> · comprobada ${fdt(se.comprobada)}</span>`:se.estado==="abriendo"&&(now()-new Date(se.comprobada).getTime())<10*60000?`<span class="recst run"><b>Abriendo BCA en el ordenador…</b> inicia sesión en el navegador integrado</span>`:se.estado==="sin sesión"?`<span class="recst warn"><b>Sesión de BCA no iniciada</b> · ${fdt(se.comprobada)}</span>`:se.estado==="error"?`<span class="recst bad"><b>${esc(se.mensaje||"No se pudo abrir BCA")}</b></span>`:"";
+  recSesiones();const se=S.sesion;const seTxt=hayExt()&&REC.bca?`<span class="recst ${REC.bca.nuevo||REC.bca.antiguo?"ok":"warn"}"><b>BCA nuevo:</b> ${REC.bca.nuevo?"sesión iniciada":"sin sesión"} · <b>BCA antiguo:</b> ${REC.bca.antiguo?"sesión iniciada":"sin sesión"}</span>`:!se?"":se.estado==="iniciada"?`<span class="recst ok"><b>Sesión de BCA iniciada</b> · comprobada ${fdt(se.comprobada)}</span>`:se.estado==="abriendo"&&(now()-new Date(se.comprobada).getTime())<10*60000?`<span class="recst run"><b>Abriendo BCA en el ordenador…</b> inicia sesión en el navegador integrado</span>`:se.estado==="sin sesión"?`<span class="recst warn"><b>Sesión de BCA no iniciada</b> · ${fdt(se.comprobada)}</span>`:se.estado==="error"?`<span class="recst bad"><b>${esc(se.mensaje||"No se pudo abrir BCA")}</b></span>`:"";
   return`<section class="rec" aria-label="Recogida de lotes de BCA"><div class="rechead"><h2>Recogida de BCA</h2><div class="recst ${cls}" role="status">${st}</div></div>
     ${seTxt?`<div>${seTxt}</div>`:""}
     <div class="steps">

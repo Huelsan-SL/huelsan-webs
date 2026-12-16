@@ -117,7 +117,7 @@ chrome.runtime.onMessage.addListener((m, sender, responder) => {
     switch (m && m.tipo) {
       case "login": { const s = await auth("password", { email: m.email, password: m.password }); await setSes(s); return { ok: true, email: s.email }; }
       case "logout": await setSes(null); return { ok: true };
-      case "info": { const s = await getSes(); const { auto, hora } = await chrome.storage.local.get(["auto", "hora"]); return { email: s && s.email, auto: !!auto, hora: hora || "08:45", job: await getJob() }; }
+      case "info": { const s = await getSes(); const { auto, hora } = await chrome.storage.local.get(["auto", "hora"]); return { email: s && s.email, auto: !!auto, hora: hora || "08:45", job: await getJob(), bcaNuevo: await sesionNueva(), bcaAntiguo: await sesionAntigua() }; }
       case "auto": { await chrome.storage.local.set({ auto: !!m.auto, hora: m.hora || "08:45" }); await programar(); return { ok: true }; }
       case "cola": { const j = await getJob(); return { ok: true, vistos: j && j.vistos || [] }; }
       case "recoger": return await iniciar(m.origen || "app");
